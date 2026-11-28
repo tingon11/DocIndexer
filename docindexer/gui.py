@@ -66,7 +66,7 @@ class Worker:
 # ======================================================================
 class LogBox(ctk.CTkTextbox):
     def __init__(self, master, **kw):
-        super().__init__(master, font=ctk.CTkFont(family=theme.mono_font(), size=12), **kw)
+        super().__init__(master, font=ctk.CTkFont(family=theme.mono_font(), size=13), **kw)
         self.configure(state="disabled")
 
     def write(self, msg: str):
@@ -393,8 +393,8 @@ class PreviewPanel(ctk.CTkFrame):
                       hover_color=theme.NEUTRAL_HOVER, command=self._show_anyway).pack(pady=4)
         self.canvas.bind("<Configure>", self._on_resize)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
-        self.canvas.bind("<ButtonPress-1>", lambda e: self.canvas.scan_mark(e.x, e.y))
-        self.canvas.bind("<B1-Motion>", lambda e: self.canvas.scan_dragto(e.x, e.y, gain=1))
+        self.canvas.bind("<ButtonPress-1>", lambda e=None: e and self.canvas.scan_mark(e.x, e.y))
+        self.canvas.bind("<B1-Motion>", lambda e=None: e and self.canvas.scan_dragto(e.x, e.y, gain=1))
         self._update_nav()
 
     # ------------------------------------------------------------ carica
@@ -879,8 +879,8 @@ class AnnotationBar(ctk.CTkFrame):
         nrow.pack(fill="x", padx=8, pady=(2, 6))
         self.note = ctk.CTkTextbox(nrow, height=46, wrap="word", border_width=1, border_color=theme.BORDER)
         self.note.pack(side="left", fill="x", expand=True)
-        self.note.bind("<FocusOut>", lambda e: self.save_note())
-        self.note.bind("<Control-s>", lambda e: (self.save_note(), "break")[1])
+        self.note.bind("<FocusOut>", lambda e=None: self.save_note())
+        self.note.bind("<Control-s>", lambda e=None: (self.save_note(), "break")[1])
         nbtns = ctk.CTkFrame(nrow, fg_color="transparent")
         nbtns.pack(side="left", padx=(6, 0))
         ctk.CTkButton(nbtns, text=tr("Salva nota"), height=22, command=self.save_note).pack(fill="x")
@@ -2296,9 +2296,9 @@ class BigFilesPanel(ctk.CTkFrame):
         text = ctk.CTkFrame(row, fg_color="transparent")
         text.grid(row=0, column=0, sticky="ew")
         ctk.CTkLabel(text, text=shorten(r["name"], 70) + "   ·   " + size_txt, font=self.app.fonts.bold,
-                     anchor="w", height=18).pack(fill="x")
+                     anchor="w", height=20).pack(fill="x")
         ctk.CTkLabel(text, text=shorten(os.path.dirname(r["path"]), 110), text_color=theme.TEXT_DIM,
-                     font=self.app.fonts.small, anchor="w", height=16).pack(fill="x")
+                     font=self.app.fonts.small, anchor="w", height=18).pack(fill="x")
         sha = r["sha256"]
         if key == "wait":
             ctk.CTkButton(row, text=tr("Analizza"), width=100, command=lambda: self._set(sha, 3)).grid(
@@ -2556,6 +2556,11 @@ class SettingsPage(ctk.CTkFrame):
         r += 1
         for key, label in self.NUMBERS[:-1]:
             field(label, key)
+            if key == "ui_zoom":
+                ctk.CTkLabel(form, text=tr("Ctrl e + / Ctrl e − (o Ctrl + rotellina del mouse) cambiano la dimensione al volo, Ctrl+0 torna a 100. Segue anche le Dimensioni testo di Windows (Accessibilità)."),
+                             text_color=theme.TEXT_DIM, wraplength=760, justify="left").grid(
+                    row=r, column=0, columnspan=3, sticky="w", pady=(0, 6))
+                r += 1
         section("Moduli aggiuntivi")
         ctk.CTkLabel(form, text=tr("Ogni modulo salva i suoi dati in una tabella dedicata; in Ricerca scegli in quali "
                                    "dati cercare. ExifTool e 7-Zip si scaricano da Strumenti esterni."),
@@ -2712,10 +2717,9 @@ class SettingsPage(ctk.CTkFrame):
         elif self.app.indexer:
             self.app.indexer.settings_changed()
         self.app.pages["search"].refresh_folders()
-        msg = tr("Impostazioni salvate.")
+        messagebox.showinfo(tr("Impostazioni"), tr("Impostazioni salvate."))
         if self.app.cfg.ui_zoom != old_scale:
-            msg += "\n\n" + tr("La nuova dimensione dell'interfaccia vale dal prossimo avvio di DocIndexer.")
-        messagebox.showinfo(tr("Impostazioni"), msg)
+            self.app.after(50, self.app.apply_zoom)      # new interface size right away
         return True
 
     # ----------------------------------------------------------- backup
@@ -2823,6 +2827,7 @@ class App(ctk.CTk):
         if background:
             self.withdraw()               # avvio automatico: solo l'icona vicino all'orologio
         self._build()
+        self._bind_zoom()
         self.after(100, self._pump)
         # niente barra di Windows (c'è l'intestazione del tema); poi si apre ingrandita nell'area di lavoro
         if not background:
@@ -2863,7 +2868,7 @@ class App(ctk.CTk):
 
     def _build_header(self):
         """Intestazione come in PCSnex: logo Panchang alto 17, versione, crediti; a destra lingua e stato."""
-        header = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0, height=50)
+        header = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0, height=58)
         header.pack(fill="x")
         header.pack_propagate(False)
         window_buttons(self, header, self.on_close).pack(side="right", anchor="n")
@@ -2878,26 +2883,26 @@ class App(ctk.CTk):
             ctk.CTkLabel(brand, text="", image=logo).pack(side="left")
         else:
             ctk.CTkLabel(brand, text="DOCINDEXER", font=(theme.mono_font(), 15, "bold")).pack(side="left")
-        ctk.CTkLabel(brand, text=f"   v{__version__}", font=(theme.mono_font(), 10),
+        ctk.CTkLabel(brand, text=f"   v{__version__}", font=(theme.mono_font(), 12),
                      text_color=theme.TEXT_DIM).pack(side="left", pady=(3, 0))
-        ctk.CTkLabel(brand, text="  ·  " + tr("indicizzatore documenti"), font=(theme.mono_font(), 10),
+        ctk.CTkLabel(brand, text="  ·  " + tr("indicizzatore documenti"), font=(theme.mono_font(), 12),
                      text_color=theme.TEXT_FAINT).pack(side="left", pady=(3, 0))
 
         # crediti, su tre righe (e-mail e sito cliccabili)
         credits = ctk.CTkFrame(header, fg_color="transparent")
         credits.pack(side="left", padx=(28, 0))
         small = self.fonts.small
-        ctk.CTkLabel(credits, text="Cumini Andrea", font=(theme.ui_font(), 11, "bold"), text_color=theme.TEXT_SOFT,
-                     height=14, anchor="w").pack(anchor="w")
+        ctk.CTkLabel(credits, text="Cumini Andrea", font=(theme.ui_font(), 12, "bold"), text_color=theme.TEXT_SOFT,
+                     height=17, anchor="w").pack(anchor="w")
         row = ctk.CTkFrame(credits, fg_color="transparent")
         row.pack(anchor="w")
-        mail = ctk.CTkLabel(row, text="andrea@osintinfo.net", font=small, height=14, cursor="hand2",
+        mail = ctk.CTkLabel(row, text="andrea@osintinfo.net", font=small, height=17, cursor="hand2",
                             text_color=theme.ACCENT)
         mail.pack(side="left")
         mail.bind("<Button-1>", lambda e: __import__("webbrowser").open("mailto:andrea@osintinfo.net"))
-        ctk.CTkLabel(row, text=tr("   tel. +393394601972"), font=small, height=14,
+        ctk.CTkLabel(row, text=tr("   tel. +393394601972"), font=small, height=17,
                      text_color=theme.TEXT_DIM).pack(side="left")
-        web = ctk.CTkLabel(credits, text="www.osintinfo.net", font=small, height=14, anchor="w", cursor="hand2",
+        web = ctk.CTkLabel(credits, text="www.osintinfo.net", font=small, height=17, anchor="w", cursor="hand2",
                            text_color=theme.ACCENT)
         web.pack(anchor="w")
         web.bind("<Button-1>", lambda e: __import__("webbrowser").open("https://www.osintinfo.net"))
@@ -2915,6 +2920,16 @@ class App(ctk.CTk):
         # battito dell'indicizzazione: sempre visibile, in tutte le schede
         self.pulse = daemon_ui.ActivityPulse(header, self)
         self.pulse.pack(side="left", fill="x", expand=True, padx=(28, 18))
+
+        def fit_header(e):
+            # narrow window or large zoom: drop the credits rather than overlap status and language
+            logical = e.width / (theme.scaling(header) or 1.0)
+            if logical < 1250 and credits.winfo_manager():
+                credits.pack_forget()
+            elif logical >= 1250 and not credits.winfo_manager():
+                credits.pack(side="left", padx=(28, 0), after=brand)
+
+        tk.Misc.bind(header, "<Configure>", fit_header, add="+")
 
     # ---------------------------------------------------------------- lingua
     def _busy(self) -> bool:
@@ -2946,6 +2961,80 @@ class App(ctk.CTk):
             self.tray.stop()
             self.tray = daemon_ui.Tray(self)
             self.tray.start()
+
+    # ---------------------------------------------------------------- zoom
+    def _bind_zoom(self):
+        """Ctrl + / Ctrl - / Ctrl+0 and Ctrl + mouse wheel change the interface size, like a browser.
+        Bound on the main window's tag, so every widget inside it gets them (not the other windows)."""
+        self._zoom_job = None
+        keys = (("<Control-plus>", 1), ("<Control-equal>", 1), ("<Control-KP_Add>", 1),
+                ("<Control-minus>", -1), ("<Control-KP_Subtract>", -1),
+                ("<Control-Key-0>", 0), ("<Control-KP_0>", 0), ("<Control-KP_Insert>", 0))
+        for seq, step in keys:
+            try:
+                self.bind(seq, lambda e, d=step: self.zoom_step(d), add="+")
+            except tk.TclError:
+                pass                                  # keysym unknown on this keyboard layout
+        self.bind("<Control-MouseWheel>", lambda e: self.zoom_step(1 if e.delta > 0 else -1), add="+")
+
+    def zoom_step(self, step: int):
+        """step +1 / -1 = 10 % larger / smaller (50-300 %), 0 = back to 100 %. Saved in config.json."""
+        cur = int(self.cfg.ui_zoom or 100)
+        new = 100 if step == 0 else max(theme.ZOOM_MIN, min(theme.ZOOM_MAX, int(round(cur / 10.0)) * 10 + 10 * step))
+        if new == cur:
+            return "break"
+        settings = getattr(self, "pages", {}).get("settings")
+        if settings is not None and settings.dirty():
+            # the pages are rebuilt at the new size: unsaved settings would be lost
+            messagebox.showinfo(tr("Impostazioni"), tr("Salva o annulla le modifiche alle impostazioni prima di cambiare la dimensione dell'interfaccia."))
+            return "break"
+        self.cfg.ui_zoom = new
+        self.save_config()
+        try:
+            self.status.configure(text=tr("Dimensione interfaccia {p}%", p=new))
+        except tk.TclError:
+            pass
+        if self._zoom_job is not None:
+            self.after_cancel(self._zoom_job)
+        self._zoom_job = self.after(350, self.apply_zoom)   # several steps in a row: one rebuild
+        return "break"
+
+    def apply_zoom(self):
+        """Apply cfg.ui_zoom to the running window: rescale, then rebuild the pages (like a language
+        change) so tables, lists and drawings sized in pixels follow too. The search text is kept."""
+        self._zoom_job = None
+        if self._busy():
+            return                                     # a download is running: size applies on next start
+        query = ""
+        try:
+            query = self.pages["search"].query.get("1.0", "end-1c")
+        except (KeyError, AttributeError, tk.TclError):
+            pass
+        zoomed = self.state() == "zoomed"
+        theme.set_ui_zoom(self.cfg.ui_zoom)
+        style_treeview()
+        self.fonts = theme.Fonts()
+        self.h1 = self.fonts.page
+        for w in self.winfo_children():
+            if not isinstance(w, tk.Toplevel):
+                w.destroy()
+        self._build()
+        if query.strip():
+            try:
+                self.pages["search"].query.insert("1.0", query)
+            except (KeyError, AttributeError, tk.TclError):
+                pass
+        if zoomed:
+            # a new window scaling resizes the window: maximize it again
+            try:
+                self.state("normal")
+                self.state("zoomed")
+            except tk.TclError:
+                pass
+        try:
+            self.status.configure(text=tr("Dimensione interfaccia {p}%", p=self.cfg.ui_zoom))
+        except tk.TclError:
+            pass
 
     # ---------------------------------------------------------------- manuale
     def open_manual(self):

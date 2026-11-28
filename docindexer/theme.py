@@ -109,16 +109,18 @@ class Fonts:
     """Caratteri condivisi: vanno creati dopo la finestra principale."""
 
     def __init__(self) -> None:
+        # CTk sizes are pixels at 100% zoom. Windows' own UI text is Segoe UI 9 pt = 12 px: nothing
+        # readable goes below that, body text is a bit larger so the app is comfortable at 100%.
         ui, mono = ui_font(), mono_font()
-        self.body = ctk.CTkFont(family=ui, size=12)
-        self.small = ctk.CTkFont(family=ui, size=11)
-        self.bold = ctk.CTkFont(family=ui, size=12, weight="bold")
-        self.title = ctk.CTkFont(family=mono, size=10, weight="bold")   # titoli dei riquadri
-        self.page = ctk.CTkFont(family=ui, size=19, weight="bold")      # titolo della pagina
-        self.button = ctk.CTkFont(family=ui, size=12, weight="bold")
-        self.mono = ctk.CTkFont(family=mono, size=12)
-        self.caption = ctk.CTkFont(family=mono, size=9, weight="bold")  # etichette maiuscole
-        self.tiny = ctk.CTkFont(family=mono, size=9)
+        self.body = ctk.CTkFont(family=ui, size=14)
+        self.small = ctk.CTkFont(family=ui, size=12)
+        self.bold = ctk.CTkFont(family=ui, size=14, weight="bold")
+        self.title = ctk.CTkFont(family=mono, size=12, weight="bold")   # titoli dei riquadri
+        self.page = ctk.CTkFont(family=ui, size=22, weight="bold")      # titolo della pagina
+        self.button = ctk.CTkFont(family=ui, size=13, weight="bold")
+        self.mono = ctk.CTkFont(family=mono, size=13)
+        self.caption = ctk.CTkFont(family=mono, size=11, weight="bold")  # etichette maiuscole
+        self.tiny = ctk.CTkFont(family=mono, size=11)
 
     def icon(self, size: int) -> ctk.CTkFont:
         return ctk.CTkFont(family=icon_font() or mono_font(), size=size)
@@ -286,9 +288,16 @@ def apply() -> None:
     _deep_update(ctk.ThemeManager.theme, _THEME)
     _patch_buttons()
     # carattere predefinito dei widget: lo stesso di PCSnex (i widget di DocIndexer spesso non lo indicano)
-    for platform_fonts in ctk.ThemeManager.theme.get("CTkFont", {}).values():
-        if isinstance(platform_fonts, dict):
-            platform_fonts.update({"family": UI_FONTS[1], "size": 13})
+    # pixels: above Windows' 12 px. Recent CustomTkinter keeps a flat {"family", "size", ...} dict here,
+    # older versions one dict per platform: handle both (the flat one was silently skipped before).
+    fonts = ctk.ThemeManager.theme.setdefault("CTkFont", {})
+    default = {"family": UI_FONTS[1], "size": 14}
+    if "size" in fonts or not any(isinstance(v, dict) for v in fonts.values()):
+        fonts.update(default)
+    else:
+        for platform_fonts in fonts.values():
+            if isinstance(platform_fonts, dict):
+                platform_fonts.update(default)
 
 
 def set_icon(window) -> None:
@@ -531,6 +540,42 @@ def level_mark(level: int) -> str:
     return "●" * int(level or 0)
 
 
+def text_scale_factor() -> float:
+    """Windows "Text size" slider (Settings > Accessibility > Text size), 100-225 %, as a factor.
+
+    Windows stores it in HKCU\\Software\\Microsoft\\Accessibility\\TextScaleFactor (missing = 100).
+    Win32 apps do not get it for free, so it is multiplied into DocIndexer's own zoom.
+    """
+    if sys.platform != "win32":
+        return 1.0
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Accessibility") as key:
+            value = int(winreg.QueryValueEx(key, "TextScaleFactor")[0])
+        return max(100, min(225, value)) / 100.0
+    except (OSError, ValueError, TypeError):
+        return 1.0
+
+
+ZOOM_MIN, ZOOM_MAX = 50, 300
+
+
+def zoom_factor(percent: int) -> float:
+    """User zoom (config ui_zoom, %) x Windows text size; the Windows display zoom (DPI) comes on top."""
+    return max(ZOOM_MIN, min(ZOOM_MAX, int(percent or 100))) / 100.0 * text_scale_factor()
+
+
+def set_ui_zoom(percent: int) -> None:
+    """Change the zoom of a running interface. CTk widgets rescale themselves and the callback
+    registered by apply_ui_scale() updates `tk scaling` and the tables; plain tk widgets sized in
+    pixels and point fonts already in use only follow when they are created again, so the caller
+    rebuilds its pages afterwards."""
+    f = zoom_factor(percent)
+    ctk.set_widget_scaling(f)
+    ctk.set_window_scaling(f)
+
+
 def apply_ui_scale(window, percent: int) -> None:
     """Interface size on top of the Windows display zoom (100 = same size as other Windows apps).
 
@@ -538,9 +583,10 @@ def apply_ui_scale(window, percent: int) -> None:
     the monitor's DPI factor; `percent` is an extra user zoom applied on top of it. Plain tk/ttk
     widgets (tables, lists, text boxes) size their point fonts with `tk scaling`, which is kept
     in step with the same factor, also when the window moves to a monitor with another zoom.
+    The Windows "Text size" accessibility setting is multiplied in as well (see zoom_factor).
     Call it before creating the widgets.
     """
-    f = max(50, min(300, int(percent or 100))) / 100.0
+    f = zoom_factor(percent)
     ctk.set_widget_scaling(f)
     ctk.set_window_scaling(f)
     try:

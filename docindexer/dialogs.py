@@ -28,7 +28,7 @@ def window_buttons(win, master, on_close, minimize: bool = True, maximize: bool 
     family = theme.icon_font()
     glyphs = (GLYPH_MINIMIZE, GLYPH_MAXIMIZE, GLYPH_CLOSE) if family else ("—", "□", "✕")
     restore = GLYPH_RESTORE if family else "❐"
-    font = ctk.CTkFont(family=family or theme.ui_font(), size=10 if family else 13)
+    font = ctk.CTkFont(family=family or theme.ui_font(), size=11 if family else 14)
     box = ctk.CTkFrame(master, fg_color="transparent", corner_radius=0)
     items = []
     if minimize:
@@ -120,7 +120,7 @@ def decorate(win, title: str, on_close=None, minimize: bool = True, maximize: bo
         lbl = ctk.CTkLabel(bar, text="", image=img)
         lbl.pack(side="left", padx=(12, 0))
         drag.append(lbl)
-    t = ctk.CTkLabel(bar, text=("   ·   " if img is not None else "   ") + title, font=(theme.ui_font(), 12, "bold"),
+    t = ctk.CTkLabel(bar, text=("   ·   " if img is not None else "   ") + title, font=(theme.ui_font(), 13, "bold"),
                      text_color=theme.TEXT_SOFT)
     t.pack(side="left")
     drag.append(t)
@@ -182,7 +182,7 @@ def _dialog(title: str, message: str, kind: str, buttons: list[tuple[str, object
     badge = ctk.CTkLabel(row, text=sign, width=34, height=34, corner_radius=17, fg_color=color,
                          text_color=theme.BG, font=(theme.ui_font(), 16, "bold"))
     badge.pack(side="left", anchor="n", padx=(0, 14))
-    ctk.CTkLabel(row, text=message, justify="left", anchor="w", wraplength=440, font=(theme.ui_font(), 13),
+    ctk.CTkLabel(row, text=message, justify="left", anchor="w", wraplength=440, font=(theme.ui_font(), 14),
                  text_color=theme.TEXT).pack(side="left", fill="x", expand=True)
     btns = ctk.CTkFrame(body, fg_color="transparent")
     btns.pack(fill="x", padx=20, pady=(6, 18))

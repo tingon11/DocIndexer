@@ -372,7 +372,7 @@ class Pie(tk.Canvas):
         self.create_text(s / 2, s / 2 - 8 * k, text=center_text, fill=theme.TEXT,
                          font=(theme.ui_font(), 20, "bold"))
         if sub:
-            self.create_text(s / 2, s / 2 + 18 * k, text=sub, fill=theme.TEXT_DIM, font=(theme.mono_font(), 9))
+            self.create_text(s / 2, s / 2 + 18 * k, text=sub, fill=theme.TEXT_DIM, font=(theme.mono_font(), 10))
 
 
 # ===================================================================== risorse
@@ -680,7 +680,7 @@ class MonitorPage(ctk.CTkFrame):
         self.resources = ResourceCard(self, app)
         self.resources.pack(fill="x", pady=(8, 0))
         theme.caption(self, tr("Registro"), f).pack(anchor="w", pady=(14, 4))
-        self.log = ctk.CTkTextbox(self, font=ctk.CTkFont(family=theme.mono_font(), size=11), wrap="none")
+        self.log = ctk.CTkTextbox(self, font=ctk.CTkFont(family=theme.mono_font(), size=13), wrap="none")
         self.log.pack(fill="both", expand=True)
         self.log.configure(state="disabled")
         self._log_len = 0
@@ -888,7 +888,7 @@ class ExtTable(ctk.CTkFrame):
         self._cells = []
         for name, exts in sections:
             lbl = tk.Label(self.area, text=name.upper(), bg=theme.INPUT, fg=theme.TEXT_FAINT,
-                           font=(theme.mono_font(), 8, "bold"), anchor="w")
+                           font=(theme.mono_font(), 9, "bold"), anchor="w")
             cbs = []
             for e in dict.fromkeys(exts):
                 var = self.vars.get(e)
@@ -900,7 +900,7 @@ class ExtTable(ctk.CTkFrame):
                                           bg=theme.INPUT, fg=theme.TEXT, activebackground=theme.INPUT,
                                           activeforeground=theme.TEXT, selectcolor=theme.INPUT, bd=0,
                                           relief="flat", offrelief="flat", overrelief="flat",
-                                          highlightthickness=0, font=(theme.mono_font(), 9), anchor="w"))
+                                          highlightthickness=0, font=(theme.mono_font(), 10), anchor="w"))
             self._cells.append((lbl, cbs))
         self._ext_cols = 0
         self._reflow(force=True)
