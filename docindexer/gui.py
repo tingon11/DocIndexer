@@ -19,7 +19,7 @@ from PIL import Image
 
 from .config import RESOURCE_LEVELS, AppConfig, portable
 from .db import Database
-from . import __version__, ocr, portable_drive, preview, shellmenu, theme, tools
+from . import __version__, dpi, ocr, portable_drive, preview, shellmenu, theme, tools
 from .i18n import LANGUAGES, language, set_language, tr
 from .textnorm import fold
 from . import daemon_ui, frameless
@@ -2790,6 +2790,7 @@ class App(ctk.CTk):
         theme.apply()                      # tema scuro di PCSnex, prima di creare i widget
         super().__init__()
         hide_until_ready(self)                         # niente lampo della barra bianca all'apertura
+        self._zoom_job = None
         theme.apply_ui_scale(self, self.cfg.ui_zoom)   # Windows zoom x user zoom
         self.title(tr("DocIndexer - Indicizzatore documenti"))
         theme.set_icon(self)
@@ -2828,6 +2829,8 @@ class App(ctk.CTk):
             self.withdraw()               # avvio automatico: solo l'icona vicino all'orologio
         self._build()
         self._bind_zoom()
+        low = " - WARNING: ui_zoom below 80" if int(self.cfg.ui_zoom or 100) < 80 else ""
+        self.after(1500, lambda: dpi.log(self, "start" + low, self.cfg.ui_zoom))
         self.after(100, self._pump)
         # niente barra di Windows (c'è l'intestazione del tema); poi si apre ingrandita nell'area di lavoro
         if not background:
@@ -2966,7 +2969,6 @@ class App(ctk.CTk):
     def _bind_zoom(self):
         """Ctrl + / Ctrl - / Ctrl+0 and Ctrl + mouse wheel change the interface size, like a browser.
         Bound on the main window's tag, so every widget inside it gets them (not the other windows)."""
-        self._zoom_job = None
         keys = (("<Control-plus>", 1), ("<Control-equal>", 1), ("<Control-KP_Add>", 1),
                 ("<Control-minus>", -1), ("<Control-KP_Subtract>", -1),
                 ("<Control-Key-0>", 0), ("<Control-KP_0>", 0), ("<Control-KP_Insert>", 0))
@@ -2975,13 +2977,32 @@ class App(ctk.CTk):
                 self.bind(seq, lambda e, d=step: self.zoom_step(d), add="+")
             except tk.TclError:
                 pass                                  # keysym unknown on this keyboard layout
-        self.bind("<Control-MouseWheel>", lambda e: self.zoom_step(1 if e.delta > 0 else -1), add="+")
+        self.bind("<Control-MouseWheel>", self._zoom_wheel, add="+")
+
+    def _zoom_wheel(self, e=None):
+        if e is None or not e.delta:
+            return None
+        if sys.platform == "win32":
+            import ctypes
+
+            # the key must really be down: touchpad pinches also arrive as Ctrl + wheel
+            if not ctypes.windll.user32.GetAsyncKeyState(0x11) & 0x8000:
+                return None
+        return self.zoom_step(1 if e.delta > 0 else -1)
+
+    def dpi_changed(self):
+        """Windows zoom changed, or the window moved to a monitor with another one: CTk rescales itself,
+        but existing tables, lists and drawings do not, so the pages are rebuilt as for a zoom change."""
+        self.after(200, lambda: dpi.log(self, "display DPI changed", self.cfg.ui_zoom))
+        if self._zoom_job is not None:
+            self.after_cancel(self._zoom_job)
+        self._zoom_job = self.after(350, self.apply_zoom)
 
     def zoom_step(self, step: int):
         """step +1 / -1 = 10 % larger / smaller (50-300 %), 0 = back to 100 %. Saved in config.json."""
         cur = int(self.cfg.ui_zoom or 100)
         new = 100 if step == 0 else max(theme.ZOOM_MIN, min(theme.ZOOM_MAX, int(round(cur / 10.0)) * 10 + 10 * step))
-        if new == cur:
+        if new == cur and step != 0:       # Ctrl+0 always re-applies (e.g. new Windows text size)
             return "break"
         settings = getattr(self, "pages", {}).get("settings")
         if settings is not None and settings.dirty():
@@ -3003,8 +3024,11 @@ class App(ctk.CTk):
         """Apply cfg.ui_zoom to the running window: rescale, then rebuild the pages (like a language
         change) so tables, lists and drawings sized in pixels follow too. The search text is kept."""
         self._zoom_job = None
-        if self._busy():
-            return                                     # a download is running: size applies on next start
+        settings = getattr(self, "pages", {}).get("settings")
+        if settings is None or self._busy() or settings.dirty() or self.grab_current() is not None:
+            # download running, unsaved settings or a dialog open: rebuilding now would lose them, try later
+            self._zoom_job = self.after(2000, self.apply_zoom)
+            return
         query = ""
         try:
             query = self.pages["search"].query.get("1.0", "end-1c")
@@ -3574,7 +3598,10 @@ class App(ctk.CTk):
             return
         if self.current == "monitor":
             self.pages["monitor"].refresh(s)
-        self.status.configure(text=tr("{total} file, {done} indicizzati", total=s["total"], done=s["done"]))
+        text = tr("{total} file, {done} indicizzati", total=s["total"], done=s["done"])
+        if int(self.cfg.ui_zoom or 100) < 80:          # very small interface: always show the way back
+            text += "  ·  " + tr("Dimensione interfaccia {p}%", p=self.cfg.ui_zoom) + " (Ctrl+0 = 100%)"
+        self.status.configure(text=text)
         if self.tray:
             self.tray.update(self._tray_text(s))
 

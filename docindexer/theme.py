@@ -586,18 +586,30 @@ def apply_ui_scale(window, percent: int) -> None:
     The Windows "Text size" accessibility setting is multiplied in as well (see zoom_factor).
     Call it before creating the widgets.
     """
+    from . import dpi as _dpi
+
+    _dpi.patch_customtkinter()
+    tracker = ctk.ScalingTracker
     f = zoom_factor(percent)
+    try:
+        # the same DPI for CTk and tk: the tracker cached its value when the window was created
+        dpi = tracker.window_dpi_scaling_dict[window] = tracker.get_window_dpi_scaling(window) or 1.0
+    except Exception:  # noqa: BLE001
+        dpi = tracker.window_dpi_scaling_dict.get(window, 1.0)
     ctk.set_widget_scaling(f)
     ctk.set_window_scaling(f)
-    try:
-        dpi = ctk.ScalingTracker.get_window_dpi_scaling(window) or 1.0
-    except Exception:  # noqa: BLE001
-        dpi = 1.0
     _set_tk_scaling(window, dpi * f)
+    last = {"dpi": dpi}
 
     def _on_dpi_change(widget_scaling, _window_scaling):
-        # moved to a monitor with a different zoom: refresh point fonts and table rows too
+        # new zoom, or a monitor with another DPI: tk always gets the very factor CTk uses
         _set_tk_scaling(window, widget_scaling)
+        now = tracker.window_dpi_scaling_dict.get(window, 1.0)
+        if now != last["dpi"]:
+            last["dpi"] = now
+            hook = getattr(window, "dpi_changed", None)
+            if hook is not None:
+                hook()           # existing tk widgets keep their old fonts: the window rebuilds its pages
         try:
             style_tables(window)
         except Exception:  # noqa: BLE001

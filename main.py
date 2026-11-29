@@ -22,6 +22,9 @@ if __name__ == "__main__" and "--extract-worker" in sys.argv:
     extract_worker()
     sys.exit(0)
 
+from docindexer import dpi  # noqa: E402
+
+dpi.set_awareness()      # before Tk is loaded: the first DPI awareness call in a process wins
 import docindexer.nowindow  # noqa: E402,F401  (prima di tutto: niente finestre del terminale per Word, PowerPoint & co.)
 from docindexer.gui import main  # noqa: E402
 
