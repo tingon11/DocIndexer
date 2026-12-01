@@ -398,6 +398,7 @@ class Indexer:
         self._file_name, self._file_t0, self._file_noted = "", 0.0, True
         self._rescan = True
         self._last_maint = 0.0
+        self._langs: list[str] | None = None      # contenuti di cui ricalcolare la lingua (None = da leggere)
 
     # ------------------------------------------------------------ controllo
     def start(self) -> None:
@@ -469,6 +470,7 @@ class Indexer:
     def _run(self) -> None:
         while not self.stop_event.is_set():
             try:
+                self._lang_some()
                 if self.cfg.paused:
                     self.status.phase = "paused"
                     self.wake.wait(2.0)
@@ -772,6 +774,20 @@ class Indexer:
             self.db.save_meta(r["sha256"], items)
             self.throttle.pace()
         return True
+
+    def _lang_some(self, n: int = 50) -> None:
+        """Riconoscimento della lingua migliorato: si aggiornano, pochi per volta, i documenti già indicizzati.
+        È un lavoro leggero, sul testo già nel database: si fa anche in pausa."""
+        if self._langs is None:
+            self._langs = self.db.lang_todo()
+        elif not self._langs:
+            return
+        batch, rest = self._langs[:n], self._langs[n:]
+        self._langs = None                        # se qualcosa va storto si ricomincia dall'elenco
+        self.db.refresh_langs(batch)
+        self._langs = rest
+        if not rest:
+            self.db.lang_done()
 
     def modules_changed(self) -> None:
         """Moduli attivati: i file di quei tipi saltati prima tornano in coda."""
