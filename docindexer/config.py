@@ -185,6 +185,9 @@ class AppConfig:
     # interface size in %, on top of the Windows display zoom (100 = same size as other Windows apps).
     # Replaces the old "ui_scale", which cancelled the Windows zoom and made text tiny on 4K screens.
     ui_zoom: int = 100
+    # search page: panes ("raw" text, "preview") moved to a window of their own, and where that window is:
+    # {"raw": {"open": true, "w", "h": logical size, "x", "y": desktop pixels, "zoomed": false}}
+    search_panes: dict = field(default_factory=dict)
     # lingua dell'interfaccia: it en fr de es el sq pl
     language: str = "it"
     # termini d'uso accettati alla prima apertura (terms.TERMS_VERSION; vuoto = mai) e quando

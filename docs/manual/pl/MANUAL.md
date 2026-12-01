@@ -179,19 +179,22 @@ Panel **Zasoby używane przez DocIndexer** pokazuje CPU i RAM używane przez pro
 
 | # | Element | Do czego służy |
 |:--:|---|---|
-| **①** | **Szukaj w** | Foldery, w których szukać (**Wszystkie** / **Żadne**). |
+| **①** | **Szukaj w** | Foldery, w których szukać (**Wszystko** / **Nic**). |
 | **②** | **Pole wyszukiwania** | Jedno wyszukiwanie na wiersz, każde w swoim kolorze. |
 | **③** | **Szukaj** | Uruchamia wyszukiwanie (także Ctrl+Enter). |
 | **④** | **Opcje** | Zaawansowane, regex z edytorem, dokładna fraza, nazwa pliku, wyszukiwanie rozmyte. |
 | **⑤** | **Szukaj w danych** | Tekst, metadane, archiwa i bazy danych do uwzględnienia. |
 | **⑥** | **Filtry** | Daty, rozmiar i język; **Wyczyść filtry** je usuwa. |
 | **⑦** | **Zapis i eksport** | Zapisuje wyszukiwanie, otwiera zapisane wyszukiwania, eksportuje wyniki. |
-| **⑧** | **Wyniki** | Kliknięcie pokazuje dokument w podglądzie. |
-| **⑨** | **Podgląd** | Strony, wyróżnione trafienia, ważność i notatka, **Otwórz oryginał**. |
+| **⑧** | **Wyniki** | Kliknięcie pokazuje tekst i podgląd dokumentu. |
+| **⑨** | **Wyodrębniony tekst** | Tekst znalezionej strony z wyróżnionymi słowami. |
+| **⑩** | **Podgląd** | Rzeczywista strona, obramowane trafienia, **Otwórz oryginał**. |
+| **⑪** | **Ważność i notatka** | Kolor i notatka wybranego dokumentu. |
+| **⑫** | **⧉** | Odłącza panel do osobnego okna (jest też przy wyodrębnionym tekście). |
 
 **Co wpisać.** W dużym polu wpisz jedno wyszukiwanie na wiersz; każdy wiersz ma swój kolor, który odnajdziesz w wynikach i w podglądzie, a wiersze są alternatywami (wystarczy jeden z nich). W wierszu muszą wystąpić wszystkie słowa, także jako początek słowa; wielkość liter i znaki diakrytyczne nie mają znaczenia; fraza „w cudzysłowie” jest wyszukiwana dokładnie tak, jak ją wpisano. Naciśnij **Szukaj** lub Ctrl+Enter.
 
-**Opcje** na prawo od pola:
+**Opcje** pod polem:
 
 - **Zaawansowane**: każdy wiersz używa pełnej składni: `AND`, `OR`, `NOT`, `"dokładna fraza"`, `rdzeń*`, `NEAR(a b, 5)`.
 - **Tylko ważne dokumenty**: tylko pliki, którym nadano kolor (zob. [rozdział 9](#9-ważność-i-notatki)).
@@ -201,13 +204,19 @@ Panel **Zasoby używane przez DocIndexer** pokazuje CPU i RAM używane przez pro
 
 **Po lewej** wybierasz, **gdzie** szukać:
 
-- **Szukaj w**: monitorowane foldery do przeszukania (**Wszystkie** / **Żadne**).
+- **Szukaj w**: monitorowane foldery do przeszukania (**Wszystko** / **Nic**).
 - **Szukaj w danych**: tekst dokumentów, metadane (ExifTool), pliki w archiwach, zawartość baz danych.
 - **Filtry**: okres (**Zmodyfikowano** lub **Utworzono**, daty w formacie rrrr-mm-dd, także samo rrrr lub rrrr-mm), rozmiar w MB, **język dokumentu** (rozpoznawany automatycznie dla każdego pliku). **Wyczyść filtry** usuwa wszystkie.
 
-**Wyniki.** Nad tabelą znajduje się przycisk dla każdego znalezionego typu pliku (.pdf, .docx...) z liczbą wyników: kliknięcie ukrywa lub pokazuje dany typ, **Wszystkie** i **Żadne** zmieniają wszystkie naraz. Kolumny to ważność, nazwa, folder, strona, trafność, data utworzenia i fragment z kolorowymi słowami; kliknięcie nagłówka sortuje kolumnę. Pod tabelą widać wyodrębniony tekst znalezionej strony z wyróżnionymi słowami.
+**Wyniki.** Nad tabelą znajduje się przycisk dla każdego znalezionego typu pliku (.pdf, .docx...) z liczbą wyników: kliknięcie ukrywa lub pokazuje dany typ, **Wszystkie** i **Żadne** zmieniają wszystkie naraz. Kolumny to ważność, nazwa, typ, folder, strona, trafność, daty utworzenia i modyfikacji oraz fragment z kolorowymi słowami; kliknięcie nagłówka sortuje kolumnę, kolejne kliknięcie odwraca kolejność. Jeśli nie wszystkie kolumny się mieszczą, pasek na dole przewija razem wiersze i nagłówki.
 
-**Podgląd** po prawej pokazuje rzeczywistą stronę dokumentu z obramowanymi trafieniami: strzałki zmieniają stronę, **−**, **Dopasuj** i **+** zmieniają powiększenie (podobnie kółko myszy), **◀ Trafienie** i **Trafienie ▶** przeskakują od jednego trafienia do następnego, **Otwórz oryginał** (lub dwukrotne kliknięcie wyniku) otwiera plik w jego programie. W przypadku dokumentów Office podgląd jest przygotowywany przez Office i może to potrwać kilka sekund.
+**Wyodrębniony tekst** na dole po lewej to tekst znalezionej strony z wyróżnionymi słowami; podąża za trafieniem pokazanym w podglądzie.
+
+**Podgląd** na dole po prawej pokazuje rzeczywistą stronę dokumentu z obramowanymi trafieniami: strzałki zmieniają stronę, **−**, **Dopasuj** i **+** zmieniają powiększenie (kółko myszy przewija stronę), **◀ Trafienie** i **Trafienie ▶** przeskakują od jednego trafienia do następnego, **Otwórz oryginał** (lub dwukrotne kliknięcie wyniku) otwiera plik w jego programie. W przypadku dokumentów Office podgląd jest przygotowywany przez Office i może to potrwać kilka sekund.
+
+**Ważność i notatka.** Wiersz na dole strony nadaje wybranemu dokumentowi kolor i notatkę (zob. [rozdział 9](#9-ważność-i-notatki)).
+
+**Miejsce i okna.** Przeciągnij linie podziału, aby dać więcej miejsca wynikom, tekstowi lub podglądowi. Przycisk ⧉ przy wyodrębnionym tekście lub podglądzie odłącza ten panel do osobnego okna, wygodnego na drugim monitorze, które nadal podąża za wybranym wynikiem; aby przywrócić panel, naciśnij ponownie ⧉ lub zamknij okno. DocIndexer pamięta odłączone panele i ich położenie. Na małych ekranach objaśnienie z góry strony pojawia się po najechaniu myszą na **ⓘ** obok przycisku **Szukaj**.
 
 **Otwieranie folderu wyniku.** Kliknięcie komórki **Folder** wyniku otwiera folder w Eksploratorze plików z już zaznaczonym plikiem. Tak samo działa to na kartach **Dokumenty** i **Ważne**.
 

@@ -87,8 +87,7 @@ class PatternDialog(ctk.CTkToplevel):
         super().__init__(master, fg_color=theme.BG)
         self.on_save = on_save
         decorate(self, tr("Modifica pattern") if pattern else tr("Nuovo pattern"), minimize=False, maximize=False)
-        self.geometry("640x420")
-        self.minsize(520, 340)
+        theme.place_window(self, 640, 420, master=master.winfo_toplevel(), min_size=(520, 340))
         try:
             self.transient(master.winfo_toplevel())
         except tk.TclError:
@@ -228,8 +227,7 @@ class RegexEditor(ctk.CTkToplevel):
     def __init__(self, master, initial: str, on_ok, fonts: theme.Fonts):
         super().__init__(master, fg_color=theme.BG)
         decorate(self, tr("Editor di espressioni regolari"))
-        self.geometry("1100x760")
-        self.minsize(900, 600)
+        theme.place_window(self, 1100, 760, master=master.winfo_toplevel(), min_size=(900, 600))
         self.on_ok = on_ok
         self.fonts = fonts
         try:
@@ -237,7 +235,7 @@ class RegexEditor(ctk.CTkToplevel):
         except tk.TclError:
             pass
 
-        left = ctk.CTkFrame(self, fg_color=theme.PANEL, width=330, corner_radius=4,
+        left = ctk.CTkFrame(self, fg_color=theme.PANEL, width=350, corner_radius=4,
                             border_width=1, border_color=theme.BORDER)
         left.pack(side="left", fill="y", padx=(14, 8), pady=14)
         left.pack_propagate(False)
@@ -261,6 +259,17 @@ class RegexEditor(ctk.CTkToplevel):
                           command=lambda t=tok: self.insert(t)).grid(row=i // 2, column=i % 2, sticky="ew",
                                                                     padx=2, pady=2)
         grid.grid_columnconfigure((0, 1), weight=1)
+
+        def fit_list(e):
+            # short window: the pattern list (it scrolls) gives way, so every block button stays visible
+            room = e.height / (theme.scaling(left) or 1.0) - (len(BLOCKS) + 1) // 2 * 28 - 130
+            h = int(max(80, min(300, room)))
+            if h != self._list_h:
+                self._list_h = h
+                self.lst.configure(height=h)
+
+        self._list_h = 300
+        tk.Misc.bind(left, "<Configure>", fit_list, add="+")
 
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(side="left", fill="both", expand=True, padx=(0, 14), pady=14)

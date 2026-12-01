@@ -186,12 +186,15 @@ Le cadre **Ressources utilisées par DocIndexer** montre le CPU et la RAM utilis
 | **⑤** | **Chercher dans les données** | Texte, métadonnées, archives et bases de données à inclure. |
 | **⑥** | **Filtres** | Dates, taille et langue ; **Effacer les filtres** les retire. |
 | **⑦** | **Enregistrer et exporter** | Enregistre la recherche, ouvre les recherches enregistrées, exporte les résultats. |
-| **⑧** | **Résultats** | Un clic affiche le document dans l'aperçu. |
-| **⑨** | **Aperçu** | Pages, occurrences surlignées, importance et note, **Ouvrir l'original**. |
+| **⑧** | **Résultats** | Un clic affiche le texte et l'aperçu du document. |
+| **⑨** | **Texte extrait** | Le texte de la page trouvée, avec les mots surlignés. |
+| **⑩** | **Aperçu** | La vraie page, les occurrences encadrées, **Ouvrir l'original**. |
+| **⑪** | **Importance et note** | La couleur et la note du document choisi. |
+| **⑫** | **⧉** | Détache le volet dans sa propre fenêtre (le texte extrait en a un aussi). |
 
 **Quoi écrire.** Dans le grand cadre, écrivez une recherche par ligne ; chaque ligne a sa couleur, que vous retrouvez dans les résultats et dans l'aperçu, et les lignes sont des alternatives (il suffit que l'une apparaisse). Dans une ligne, tous les mots doivent apparaître, aussi comme début de mot ; les majuscules et les accents ne comptent pas ; une phrase « entre guillemets » est cherchée telle quelle. Appuyez sur **Chercher** ou Ctrl+Entrée.
 
-**Options** à droite du cadre :
+**Options** sous le cadre :
 
 - **Avancée** : chaque ligne utilise la syntaxe complète : `AND`, `OR`, `NOT`, `"phrase exacte"`, `racine*`, `NEAR(a b, 5)`.
 - **Documents importants uniquement** : seulement les fichiers auxquels vous avez donné une couleur (voir le [chapitre 9](#9-importance-et-notes)).
@@ -205,9 +208,15 @@ Le cadre **Ressources utilisées par DocIndexer** montre le CPU et la RAM utilis
 - **Chercher dans les données** : texte des documents, métadonnées (ExifTool), fichiers dans les archives, contenu des bases de données.
 - **Filtres** : période (**Modifié** ou **Créé**, dates au format aaaa-mm-jj, ou seulement aaaa ou aaaa-mm), taille en Mo, **langue du document** (reconnue automatiquement pour chaque fichier). **Effacer les filtres** les retire tous.
 
-**Les résultats.** Au-dessus du tableau, il y a un bouton pour chaque type de fichier trouvé (.pdf, .docx...) avec le nombre de résultats : un clic masque ou affiche ce type, **Toutes** et **Aucune** les changent tous. Les colonnes sont l'importance, le nom, le dossier, la page, la pertinence, la date de création et un extrait avec les mots colorés ; un clic sur l'en-tête trie la colonne. Sous le tableau se trouve le texte extrait de la page trouvée, avec les mots surlignés.
+**Les résultats.** Au-dessus du tableau, il y a un bouton pour chaque type de fichier trouvé (.pdf, .docx...) avec le nombre de résultats : un clic masque ou affiche ce type, **Toutes** et **Aucune** les changent tous. Les colonnes sont l'importance, le nom, le type, le dossier, la page, la pertinence, les dates de création et de modification et un extrait avec les mots colorés ; un clic sur l'en-tête trie la colonne, un autre clic inverse l'ordre. Si toutes les colonnes ne tiennent pas, la barre du bas fait défiler ensemble les lignes et les en-têtes.
 
-**L'aperçu** à droite montre la vraie page du document avec les occurrences encadrées : les flèches changent de page, **−**, **Ajuster** et **+** changent le zoom (la molette aussi), **◀ Occurrence** et **Occurrence ▶** passent d'un résultat à l'autre, **Ouvrir l'original** (ou un double clic sur le résultat) ouvre le fichier avec son programme. Pour les documents Office, l'aperçu est préparé avec Office et peut demander quelques secondes.
+**Le texte extrait**, en bas à gauche, est le texte de la page trouvée, avec les mots surlignés ; il suit l'occurrence montrée dans l'aperçu.
+
+**L'aperçu**, en bas à droite, montre la vraie page du document avec les occurrences encadrées : les flèches changent de page, **−**, **Ajuster** et **+** changent le zoom (la molette fait défiler la page), **◀ Occurrence** et **Occurrence ▶** passent d'un résultat à l'autre, **Ouvrir l'original** (ou un double clic sur le résultat) ouvre le fichier avec son programme. Pour les documents Office, l'aperçu est préparé avec Office et peut demander quelques secondes.
+
+**Importance et note.** La ligne en bas de la page donne au document choisi une couleur et une note (voir le [chapitre 9](#9-importance-et-notes)).
+
+**Espace et fenêtres.** Faites glisser les séparateurs pour donner plus de place aux résultats, au texte ou à l'aperçu. Le bouton ⧉ du texte extrait ou de l'aperçu détache ce volet dans sa propre fenêtre, pratique sur un deuxième écran, qui continue de suivre le résultat choisi ; pour le remettre en place, appuyez de nouveau sur ⧉ ou fermez la fenêtre. DocIndexer se souvient des volets détachés et de leur position. Sur les petits écrans, l'explication du haut s'affiche en passant la souris sur **ⓘ**, à côté de **Chercher**.
 
 **Ouvrir le dossier d'un résultat.** Un clic sur la cellule **Dossier** d'un résultat ouvre le dossier dans l'Explorateur de fichiers avec le fichier déjà sélectionné. Cela fonctionne aussi dans les onglets **Documents** et **Importants**.
 

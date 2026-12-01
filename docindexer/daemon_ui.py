@@ -372,7 +372,7 @@ class Pie(tk.Canvas):
         self.create_text(s / 2, s / 2 - 8 * k, text=center_text, fill=theme.TEXT,
                          font=(theme.ui_font(), 20, "bold"))
         if sub:
-            self.create_text(s / 2, s / 2 + 18 * k, text=sub, fill=theme.TEXT_DIM, font=(theme.mono_font(), 9))
+            self.create_text(s / 2, s / 2 + 18 * k, text=sub, fill=theme.TEXT_DIM, font=(theme.mono_font(), 10))
 
 
 # ===================================================================== risorse
@@ -615,13 +615,16 @@ class MonitorPage(ctk.CTkFrame):
         super().__init__(master, fg_color="transparent")
         self.app = app
         f = app.fonts
-        ctk.CTkLabel(self, text=tr("Monitor"), font=app.h1).pack(anchor="w", pady=(0, 4))
-        self.subtitle = ctk.CTkLabel(self, text="", text_color=theme.TEXT_DIM, anchor="w", justify="left",
+        # the page scrolls when the window is too short for all of it (small screens, large zoom)
+        self.page = page = ctk.CTkScrollableFrame(self, fg_color="transparent", corner_radius=0)
+        page.pack(fill="both", expand=True)
+        ctk.CTkLabel(page, text=tr("Monitor"), font=app.h1).pack(anchor="w", pady=(0, 4))
+        self.subtitle = ctk.CTkLabel(page, text="", text_color=theme.TEXT_DIM, anchor="w", justify="left",
                                      wraplength=1100)
         self.subtitle.pack(anchor="w", fill="x", pady=(0, 12))
         theme.autowrap(self.subtitle)
 
-        top = ctk.CTkFrame(self, fg_color="transparent")
+        top = ctk.CTkFrame(page, fg_color="transparent")
         top.pack(fill="x")
         card = ctk.CTkFrame(top, fg_color=theme.PANEL, corner_radius=4, border_width=1, border_color=theme.BORDER)
         card.pack(side="left", padx=(0, 12))
@@ -675,15 +678,41 @@ class MonitorPage(ctk.CTkFrame):
         self.db_size = ctk.CTkLabel(btns, text="", text_color=theme.TEXT_DIM, font=f.small)
         self.db_size.pack(side="right")
 
-        self.res_control = ResourceControl(self, app)
+        self.res_control = ResourceControl(page, app)
         self.res_control.pack(fill="x", pady=(14, 0))
-        self.resources = ResourceCard(self, app)
+        self.resources = ResourceCard(page, app)
         self.resources.pack(fill="x", pady=(8, 0))
-        theme.caption(self, tr("Registro"), f).pack(anchor="w", pady=(14, 4))
-        self.log = ctk.CTkTextbox(self, font=ctk.CTkFont(family=theme.mono_font(), size=11), wrap="none")
+        theme.caption(page, tr("Registro"), f).pack(anchor="w", pady=(14, 4))
+        self.log = ctk.CTkTextbox(page, font=ctk.CTkFont(family=theme.mono_font(), size=13), wrap="none")
         self.log.pack(fill="both", expand=True)
         self.log.configure(state="disabled")
         self._log_len = 0
+        self._log_h = 0
+        self._fit_job = None
+        tk.Misc.bind(self, "<Configure>", self._fit_later, add="+")
+        tk.Misc.bind(page, "<Configure>", self._fit_later, add="+")
+
+    LOG_MIN = 150
+
+    def _fit_later(self, _e=None):
+        if self._fit_job is None:                      # once for a burst of size changes
+            self._fit_job = self.after(60, self._fit_log)
+
+    def _fit_log(self):
+        """The log takes the height left by the rest of the page, never less than LOG_MIN (then it scrolls)."""
+        self._fit_job = None
+        s = theme.scaling(self) or 1.0
+        rest = self.page.winfo_reqheight() - self.log.winfo_reqheight()
+        free = int((self.winfo_height() - rest) / s) - 4
+        h = max(self.LOG_MIN, free)
+        bar = self.page._scrollbar
+        if free >= self.LOG_MIN:
+            bar.grid_remove()
+        else:
+            bar.grid()
+        if abs(h - self._log_h) > 2:
+            self._log_h = h
+            self.log.configure(height=h)
 
     def retry_errors(self):
         if self.app.ensure_db():
@@ -778,6 +807,8 @@ class ListEditor(ctk.CTkFrame):
         self.lb.delete(0, "end")
         for v in sorted({self._norm(v) for v in values if v.strip()}, key=str.lower):
             self.lb.insert("end", v)
+        longest = max((len(v) for v in self.lb.get(0, "end")), default=0)
+        self.lb.configure(width=max(20, min(32, longest + 1)))      # characters: the longest name is not cut
         self._paint_groups()
 
     def _paint_groups(self):
@@ -888,7 +919,7 @@ class ExtTable(ctk.CTkFrame):
         self._cells = []
         for name, exts in sections:
             lbl = tk.Label(self.area, text=name.upper(), bg=theme.INPUT, fg=theme.TEXT_FAINT,
-                           font=(theme.mono_font(), 8, "bold"), anchor="w")
+                           font=(theme.mono_font(), 9, "bold"), anchor="w")
             cbs = []
             for e in dict.fromkeys(exts):
                 var = self.vars.get(e)
@@ -900,7 +931,7 @@ class ExtTable(ctk.CTkFrame):
                                           bg=theme.INPUT, fg=theme.TEXT, activebackground=theme.INPUT,
                                           activeforeground=theme.TEXT, selectcolor=theme.INPUT, bd=0,
                                           relief="flat", offrelief="flat", overrelief="flat",
-                                          highlightthickness=0, font=(theme.mono_font(), 9), anchor="w"))
+                                          highlightthickness=0, font=(theme.mono_font(), 10), anchor="w"))
             self._cells.append((lbl, cbs))
         self._ext_cols = 0
         self._reflow(force=True)
@@ -1019,29 +1050,49 @@ class SetupWizard(ctk.CTkToplevel):
         except tk.TclError:
             pass
         self.protocol("WM_DELETE_WINDOW", self.cancel)
+        self.fonts = fonts
+        self.page = None
+        self._fill()
+        self.after(200, self.lift)
+        self.after(350, lambda: self.winfo_exists() and self.state("zoomed"))   # si apre ingrandita
+
+    def on_rescaled(self):
+        """Display scale changed while the wizard is open: rebuild the content at the new size (plain tk
+        lists and checkboxes do not follow by themselves), keeping what was already chosen."""
+        self._fill({"dirs": self.folders.get(), "paths": self.excluded.get(), "inc": self.inc.get(),
+                    "exc": self.exc.get(), "names": self.dirs.get(), "auto": bool(self.autostart.get())})
+
+    def _fill(self, keep: dict | None = None):
+        cfg, fonts = self.cfg, self.fonts
+        if self.page is not None:
+            self.page.destroy()
+        self.page = page = ctk.CTkFrame(self, fg_color="transparent", corner_radius=0)
+        page.pack(fill="both", expand=True)
         logo = theme.logo(22)
         if logo is not None:
-            ctk.CTkLabel(self, text="", image=logo).pack(anchor="w", padx=20, pady=(18, 4))
-        ctk.CTkLabel(self, text=tr("Benvenuto! Scegli dove DocIndexer deve cercare."), font=fonts.page,
+            ctk.CTkLabel(page, text="", image=logo).pack(anchor="w", padx=20, pady=(18, 4))
+        ctk.CTkLabel(page, text=tr("Benvenuto! Scegli dove DocIndexer deve cercare."), font=fonts.page,
                      anchor="w").pack(fill="x", padx=20)
-        ctk.CTkLabel(self, text=tr("DocIndexer resta attivo in background, analizza i file delle cartelle scelte "
+        ctk.CTkLabel(page, text=tr("DocIndexer resta attivo in background, analizza i file delle cartelle scelte "
                                    "senza spostarli né copiarli (nel database vanno solo il testo e il percorso) e "
                                    "segue nuovi file, modifiche, spostamenti e cancellazioni. Lavora piano mentre usi "
                                    "il PC e più veloce quando è inattivo."),
                      text_color=theme.TEXT_DIM, anchor="w", justify="left", wraplength=1040).pack(
             fill="x", padx=20, pady=(4, 12))
-        theme.autowrap(self.pack_slaves()[-1])
+        theme.autowrap(page.pack_slaves()[-1])
 
-        body = ctk.CTkFrame(self, fg_color="transparent")
+        body = ctk.CTkFrame(page, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=20)
         home = os.path.expanduser("~")
         start = cfg.watch_dirs or [d for d in (os.path.join(home, "Documents"), os.path.join(home, "Desktop"))
                                    if os.path.isdir(d)]
+        if keep is not None:
+            start = keep["dirs"]
         frow = ctk.CTkFrame(body, fg_color="transparent")
         frow.pack(fill="x", pady=(0, 10))
         self.folders = FolderList(frow, start, fonts)
         self.folders.pack(side="left", fill="both", expand=True, padx=(0, 8))
-        self.excluded = FolderList(frow, cfg.exclude_paths, fonts, title=tr("Sottocartelle escluse"))
+        self.excluded = FolderList(frow, keep["paths"] if keep else cfg.exclude_paths, fonts, title=tr("Sottocartelle escluse"))
         self.excluded.pack(side="left", fill="both", expand=True)
         tables = ctk.CTkFrame(body, fg_color="transparent")
         tables.pack(fill="both", expand=True)
@@ -1051,14 +1102,16 @@ class SetupWizard(ctk.CTkToplevel):
         self.dirs.pack(side="right", fill="y")
         self.inc, self.exc = ext_tables(tables, cfg, fonts)
 
-        bottom = ctk.CTkFrame(self, fg_color="transparent")
+        bottom = ctk.CTkFrame(page, fg_color="transparent")
         bottom.pack(side="bottom", fill="x", padx=20, pady=14, before=body)   # sempre visibile, anche su schermi bassi
-        self.autostart = tk.BooleanVar(value=cfg.autostart)
+        self.autostart = tk.BooleanVar(value=keep["auto"] if keep else cfg.autostart)
         ctk.CTkCheckBox(bottom, text=tr("Avvia DocIndexer con Windows (in background, icona vicino all'orologio)"),
                         variable=self.autostart).pack(side="left")
         ctk.CTkButton(bottom, text=tr("Inizia l'indicizzazione"), width=200, command=self.ok).pack(side="right")
-        self.after(200, self.lift)
-        self.after(350, lambda: self.winfo_exists() and self.state("zoomed"))   # si apre ingrandita
+        if keep is not None:
+            self.inc.set(keep["inc"])
+            self.exc.set(keep["exc"])
+            self.dirs.set(keep["names"])
 
     def ok(self):
         dirs = [d for d in self.folders.get() if os.path.isdir(d)]

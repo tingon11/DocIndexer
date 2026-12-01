@@ -83,6 +83,41 @@ def _hwnd(root):
     return user32.GetParent(root.winfo_id()) or root.winfo_id()
 
 
+def work_area(root) -> tuple[int, int, int, int] | None:
+    """(x, y, width, height) in pixels of the monitor the window is on, without the taskbar; None if unknown."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        mon = user32.MonitorFromWindow(_hwnd(root), MONITOR_DEFAULTTONEAREST)
+        if not mon or not user32.GetMonitorInfoW(mon, ctypes.byref(info)):
+            return None
+        r = info.rcWork
+        return (r.left, r.top, r.right - r.left, r.bottom - r.top) if r.right > r.left and r.bottom > r.top else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def work_area_at(x: int, y: int, w: int, h: int) -> tuple[int, int, int, int] | None:
+    """Like work_area, for the monitor nearest to a rectangle of the desktop (a window not shown yet)."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        dll = ctypes.WinDLL("user32")
+        dll.MonitorFromRect.argtypes, dll.MonitorFromRect.restype = [ctypes.c_void_p, wintypes.DWORD], wintypes.HMONITOR
+        rect = wintypes.RECT(int(x), int(y), int(x + w), int(y + h))
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        mon = dll.MonitorFromRect(ctypes.byref(rect), MONITOR_DEFAULTTONEAREST)
+        if not mon or not user32.GetMonitorInfoW(mon, ctypes.byref(info)):
+            return None
+        r = info.rcWork
+        return (r.left, r.top, r.right - r.left, r.bottom - r.top)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def toplevel_ready(root) -> bool:
     """True quando la finestra ha gia' la sua cornice nativa. Un pannello appena staccato con
     `wm manage` la riceve solo quando Tk lo mette davvero sullo schermo: prima di allora il "genitore"

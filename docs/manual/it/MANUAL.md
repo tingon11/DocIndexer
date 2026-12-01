@@ -186,12 +186,15 @@ Il riquadro **Risorse usate da DocIndexer** mostra CPU e RAM usate dal programma
 | **⑤** | **Cerca nei dati** | Testo, metadati, archivi e database da includere. |
 | **⑥** | **Filtri** | Date, dimensione e lingua; **Azzera filtri** li toglie. |
 | **⑦** | **Salva ed esporta** | Salva la ricerca, apre le ricerche salvate, esporta i risultati. |
-| **⑧** | **Risultati** | Un clic mostra il documento nell'anteprima. |
-| **⑨** | **Anteprima** | Pagine, occorrenze evidenziate, importanza e nota, **Apri originale**. |
+| **⑧** | **Risultati** | Un clic mostra il testo e l'anteprima del documento. |
+| **⑨** | **Testo estratto** | Il testo della pagina trovata, con le parole evidenziate. |
+| **⑩** | **Anteprima** | La pagina vera, le occorrenze riquadrate, **Apri originale**. |
+| **⑪** | **Importanza e nota** | Il colore e la nota del documento scelto. |
+| **⑫** | **⧉** | Stacca il riquadro in una finestra sua (c'è anche nel testo estratto). |
 
 **Cosa scrivere.** Nel riquadro grande scrivi una ricerca per riga; ogni riga ha il suo colore, che ritrovi nei risultati e nell'anteprima, e le righe valgono in alternativa (basta che ne compaia una). In una riga devono comparire tutte le parole, anche come inizio di parola; le maiuscole e gli accenti non contano; una frase "tra virgolette" va cercata così com'è. Premi **Cerca** o Ctrl+Invio.
 
-**Opzioni** a destra del riquadro:
+**Opzioni** sotto il riquadro:
 
 - **Avanzata**: ogni riga usa la sintassi completa: `AND`, `OR`, `NOT`, `"frase esatta"`, `radice*`, `NEAR(a b, 5)`.
 - **Solo documenti importanti**: solo i file a cui hai dato un colore (vedi [capitolo 9](#9-importanza-e-note)).
@@ -205,9 +208,15 @@ Il riquadro **Risorse usate da DocIndexer** mostra CPU e RAM usate dal programma
 - **Cerca nei dati**: testo dei documenti, metadati (ExifTool), file dentro gli archivi, contenuto dei database.
 - **Filtri**: periodo (**Modificato** o **Creato**, date nel formato aaaa-mm-gg, anche solo aaaa o aaaa-mm), dimensione in MB, **lingua del documento** (riconosciuta da sola per ogni file). **Azzera filtri** li toglie tutti.
 
-**I risultati.** Sopra la tabella c'è un pulsante per ogni tipo di file trovato (.pdf, .docx...) con il numero di risultati: un clic nasconde o mostra quel tipo, **Tutte** e **Nessuna** li cambiano tutti. Le colonne sono importanza, nome, cartella, pagina, rilevanza, data di creazione ed estratto con le parole colorate; un clic sull'intestazione ordina la colonna. Sotto la tabella c'è il testo estratto della pagina trovata, con le parole evidenziate.
+**I risultati.** Sopra la tabella c'è un pulsante per ogni tipo di file trovato (.pdf, .docx...) con il numero di risultati: un clic nasconde o mostra quel tipo, **Tutte** e **Nessuna** li cambiano tutti. Le colonne sono importanza, nome, tipo, cartella, pagina, rilevanza, date di creazione e di modifica ed estratto con le parole colorate; un clic sull'intestazione ordina la colonna, un altro clic inverte l'ordine. Se le colonne non ci stanno tutte, la barra in basso scorre insieme righe e intestazioni.
 
-**L'anteprima** a destra mostra la pagina vera del documento con le occorrenze riquadrate: le frecce cambiano pagina, **−**, **Adatta** e **+** cambiano lo zoom (anche con la rotellina), **◀ Occorrenza** e **Occorrenza ▶** saltano da un risultato all'altro, **Apri originale** (o doppio clic sul risultato) apre il file con il suo programma. Per i documenti Office l'anteprima viene preparata con Office e può richiedere qualche secondo.
+**Il testo estratto**, in basso a sinistra, è il testo della pagina trovata, con le parole evidenziate; segue l'occorrenza mostrata nell'anteprima.
+
+**L'anteprima**, in basso a destra, mostra la pagina vera del documento con le occorrenze riquadrate: le frecce cambiano pagina, **−**, **Adatta** e **+** cambiano lo zoom (la rotellina scorre la pagina), **◀ Occorrenza** e **Occorrenza ▶** saltano da un risultato all'altro, **Apri originale** (o doppio clic sul risultato) apre il file con il suo programma. Per i documenti Office l'anteprima viene preparata con Office e può richiedere qualche secondo.
+
+**Importanza e nota.** La riga in fondo alla pagina assegna al documento scelto un colore e una nota (vedi [capitolo 9](#9-importanza-e-note)).
+
+**Spazi e finestre.** Trascina i divisori per dare più spazio ai risultati, al testo o all'anteprima. Il pulsante ⧉ del testo estratto o dell'anteprima stacca quel riquadro in una finestra sua, comoda su un secondo monitor, che continua a seguire il risultato scelto; per rimetterlo a posto premi di nuovo ⧉ o chiudi la finestra. DocIndexer ricorda i riquadri staccati e la loro posizione. Negli schermi piccoli la spiegazione in alto si legge passando il mouse su **ⓘ**, accanto a **Cerca**.
 
 **Aprire la cartella di un risultato.** Un clic sulla cella **Cartella** di un risultato apre la cartella in Esplora file con il file già selezionato. Lo stesso vale nelle schede **Documenti** e **Importanti**.
 

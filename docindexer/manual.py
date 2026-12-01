@@ -216,7 +216,7 @@ class ManualWindow(ctk.CTkToplevel):
         self.f_h1 = tkfont.Font(family=ui, size=22, weight="bold")
         self.f_h2 = tkfont.Font(family=ui, size=16, weight="bold")
         self.f_h3 = tkfont.Font(family=ui, size=13, weight="bold")
-        self.f_small = tkfont.Font(family=ui, size=9, slant="italic")
+        self.f_small = tkfont.Font(family=ui, size=10, slant="italic")
         self.f_toc = tkfont.Font(family=ui, size=10)
 
     def _build(self) -> None:
@@ -244,7 +244,7 @@ class ManualWindow(ctk.CTkToplevel):
         self.search_count.pack(side="left")
         for sym, step in (("▼", 1), ("▲", -1)):
             ctk.CTkButton(srow, text=sym, width=26, height=22, corner_radius=4, fg_color="transparent",
-                          hover_color=theme.HOVER, text_color=theme.TEXT_SOFT, font=(theme.mono_font(), 10),
+                          hover_color=theme.HOVER, text_color=theme.TEXT_SOFT, font=(theme.mono_font(), 12),
                           command=lambda d=step: self.find_next(d)).pack(side="right", padx=(2, 0))
         ctk.CTkLabel(side, text=tr("Indice").upper(), font=f.caption, text_color=theme.TEXT_FAINT, anchor="w").pack(
             fill="x", padx=16, pady=(10, 6))

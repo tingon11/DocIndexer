@@ -109,16 +109,18 @@ class Fonts:
     """Caratteri condivisi: vanno creati dopo la finestra principale."""
 
     def __init__(self) -> None:
+        # CTk sizes are pixels at 100% zoom. Windows' own UI text is Segoe UI 9 pt = 12 px: nothing
+        # readable goes below that, body text is a bit larger so the app is comfortable at 100%.
         ui, mono = ui_font(), mono_font()
-        self.body = ctk.CTkFont(family=ui, size=12)
-        self.small = ctk.CTkFont(family=ui, size=11)
-        self.bold = ctk.CTkFont(family=ui, size=12, weight="bold")
-        self.title = ctk.CTkFont(family=mono, size=10, weight="bold")   # titoli dei riquadri
-        self.page = ctk.CTkFont(family=ui, size=19, weight="bold")      # titolo della pagina
-        self.button = ctk.CTkFont(family=ui, size=12, weight="bold")
-        self.mono = ctk.CTkFont(family=mono, size=12)
-        self.caption = ctk.CTkFont(family=mono, size=9, weight="bold")  # etichette maiuscole
-        self.tiny = ctk.CTkFont(family=mono, size=9)
+        self.body = ctk.CTkFont(family=ui, size=14)
+        self.small = ctk.CTkFont(family=ui, size=12)
+        self.bold = ctk.CTkFont(family=ui, size=14, weight="bold")
+        self.title = ctk.CTkFont(family=mono, size=12, weight="bold")   # titoli dei riquadri
+        self.page = ctk.CTkFont(family=ui, size=22, weight="bold")      # titolo della pagina
+        self.button = ctk.CTkFont(family=ui, size=13, weight="bold")
+        self.mono = ctk.CTkFont(family=mono, size=13)
+        self.caption = ctk.CTkFont(family=mono, size=11, weight="bold")  # etichette maiuscole
+        self.tiny = ctk.CTkFont(family=mono, size=11)
 
     def icon(self, size: int) -> ctk.CTkFont:
         return ctk.CTkFont(family=icon_font() or mono_font(), size=size)
@@ -236,6 +238,29 @@ def _deep_update(target: dict, source: dict) -> None:
             target[key] = value
 
 
+def _patch_callback_names() -> None:
+    """tkinter names a Tcl command after the memory address of its function. A timer (after) of a destroyed
+    widget stays pending in Tcl: if the address is reused by a new callback with the same function name
+    (typically "<lambda>"), the old timer runs that unrelated callback, without arguments. CustomTkinter
+    leaves such timers behind at every page rebuild. With names never used twice, a stale timer finds no
+    command and does nothing."""
+    import itertools
+
+    if getattr(tk.Misc, "_docindexer_names", False):
+        return
+    original, counter = tk.Misc._register, itertools.count(1)
+
+    def _register(self, func, subst=None, needcleanup=1):
+        def call(*args):
+            return func(*args)
+
+        call.__name__ = f"{getattr(func, '__name__', type(func).__name__)}_{next(counter)}"
+        return original(self, call, subst, needcleanup)
+
+    tk.Misc._register = tk.Misc.register = _register
+    tk.Misc._docindexer_names = True
+
+
 def _patch_buttons() -> None:
     """customtkinter lascia il colore di fondo quando un pulsante è disattivato: su un pulsante pieno
     (blu, rosso) il testo attenuato non si leggerebbe. Qui un pulsante disattivato prende sempre il fondo
@@ -285,10 +310,18 @@ def apply() -> None:
     ctk.set_default_color_theme("blue")  # base, poi sovrascritta
     _deep_update(ctk.ThemeManager.theme, _THEME)
     _patch_buttons()
+    _patch_callback_names()
     # carattere predefinito dei widget: lo stesso di PCSnex (i widget di DocIndexer spesso non lo indicano)
-    for platform_fonts in ctk.ThemeManager.theme.get("CTkFont", {}).values():
-        if isinstance(platform_fonts, dict):
-            platform_fonts.update({"family": UI_FONTS[1], "size": 13})
+    # pixels: above Windows' 12 px. Recent CustomTkinter keeps a flat {"family", "size", ...} dict here,
+    # older versions one dict per platform: handle both (the flat one was silently skipped before).
+    fonts = ctk.ThemeManager.theme.setdefault("CTkFont", {})
+    default = {"family": UI_FONTS[1], "size": 14}
+    if "size" in fonts or not any(isinstance(v, dict) for v in fonts.values()):
+        fonts.update(default)
+    else:
+        for platform_fonts in fonts.values():
+            if isinstance(platform_fonts, dict):
+                platform_fonts.update(default)
 
 
 def set_icon(window) -> None:
@@ -531,6 +564,42 @@ def level_mark(level: int) -> str:
     return "●" * int(level or 0)
 
 
+def text_scale_factor() -> float:
+    """Windows "Text size" slider (Settings > Accessibility > Text size), 100-225 %, as a factor.
+
+    Windows stores it in HKCU\\Software\\Microsoft\\Accessibility\\TextScaleFactor (missing = 100).
+    Win32 apps do not get it for free, so it is multiplied into DocIndexer's own zoom.
+    """
+    if sys.platform != "win32":
+        return 1.0
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Accessibility") as key:
+            value = int(winreg.QueryValueEx(key, "TextScaleFactor")[0])
+        return max(100, min(225, value)) / 100.0
+    except (OSError, ValueError, TypeError):
+        return 1.0
+
+
+ZOOM_MIN, ZOOM_MAX = 50, 300
+
+
+def zoom_factor(percent: int) -> float:
+    """User zoom (config ui_zoom, %) x Windows text size; the Windows display zoom (DPI) comes on top."""
+    return max(ZOOM_MIN, min(ZOOM_MAX, int(percent or 100))) / 100.0 * text_scale_factor()
+
+
+def set_ui_zoom(percent: int) -> None:
+    """Change the zoom of a running interface. CTk widgets rescale themselves and the callback
+    registered by apply_ui_scale() updates `tk scaling` and the tables; plain tk widgets sized in
+    pixels and point fonts already in use only follow when they are created again, so the caller
+    rebuilds its pages afterwards."""
+    f = zoom_factor(percent)
+    ctk.set_widget_scaling(f)
+    ctk.set_window_scaling(f)
+
+
 def apply_ui_scale(window, percent: int) -> None:
     """Interface size on top of the Windows display zoom (100 = same size as other Windows apps).
 
@@ -538,20 +607,33 @@ def apply_ui_scale(window, percent: int) -> None:
     the monitor's DPI factor; `percent` is an extra user zoom applied on top of it. Plain tk/ttk
     widgets (tables, lists, text boxes) size their point fonts with `tk scaling`, which is kept
     in step with the same factor, also when the window moves to a monitor with another zoom.
+    The Windows "Text size" accessibility setting is multiplied in as well (see zoom_factor).
     Call it before creating the widgets.
     """
-    f = max(50, min(300, int(percent or 100))) / 100.0
+    from . import dpi as _dpi
+
+    _dpi.patch_customtkinter()
+    tracker = ctk.ScalingTracker
+    f = zoom_factor(percent)
+    try:
+        # the same DPI for CTk and tk: the tracker cached its value when the window was created
+        dpi = tracker.window_dpi_scaling_dict[window] = tracker.get_window_dpi_scaling(window) or 1.0
+    except Exception:  # noqa: BLE001
+        dpi = tracker.window_dpi_scaling_dict.get(window, 1.0)
     ctk.set_widget_scaling(f)
     ctk.set_window_scaling(f)
-    try:
-        dpi = ctk.ScalingTracker.get_window_dpi_scaling(window) or 1.0
-    except Exception:  # noqa: BLE001
-        dpi = 1.0
     _set_tk_scaling(window, dpi * f)
+    last = {"dpi": dpi}
 
     def _on_dpi_change(widget_scaling, _window_scaling):
-        # moved to a monitor with a different zoom: refresh point fonts and table rows too
+        # new zoom, or a monitor with another DPI: tk always gets the very factor CTk uses
         _set_tk_scaling(window, widget_scaling)
+        now = tracker.window_dpi_scaling_dict.get(window, 1.0)
+        if now != last["dpi"]:
+            last["dpi"] = now
+            hook = getattr(window, "dpi_changed", None)
+            if hook is not None:
+                hook()           # existing tk widgets keep their old fonts: the window rebuilds its pages
         try:
             style_tables(window)
         except Exception:  # noqa: BLE001
@@ -577,7 +659,7 @@ def place_window(window, width: float | None = None, height: float | None = None
                  size: bool = True) -> None:
     """Size and position a window in logical units (the ones CustomTkinter's geometry() expects).
 
-    CustomTkinter multiplies the whole "WxH+X+Y" string by the window scaling, while winfo_*()
+    CustomTkinter multiplies the size (not the position) by the window scaling, while winfo_*()
     return physical pixels: everything is converted here, so windows stay centered and are never
     larger than the screen, at any resolution and zoom. width/height None = requested size.
     """
@@ -586,12 +668,13 @@ def place_window(window, width: float | None = None, height: float | None = None
         window.update_idletasks()
     except Exception:  # noqa: BLE001
         pass
-    sw = window.winfo_screenwidth() / s
-    sh = window.winfo_screenheight() / s - 48          # taskbar
+    ax, ay, aw, ah = (v / s for v in _work_area(window))       # without the taskbar
+    sw, sh = aw, ah - 40 / s          # the hidden Windows title bar (about 30 px) is added to the height
     w = width if width is not None else window.winfo_reqwidth() / s
     h = height if height is not None else window.winfo_reqheight() / s
     w, h = int(min(w, sw * 0.96)), int(min(h, sh * 0.96))
     if min_size:
+        window._wanted_min = min_size
         window.minsize(int(min(min_size[0], w)), int(min(min_size[1], h)))
     spec = f"{w}x{h}" if size else ""
     if center:
@@ -603,8 +686,110 @@ def place_window(window, width: float | None = None, height: float | None = None
         except Exception:  # noqa: BLE001
             x = y = None
         if x is None:
-            x = max(0, min((sw - w) / 2, sw - w))
-            y = max(0, min((sh - h) * y_frac, sh - h))
-        spec += f"+{max(0, int(x))}+{max(0, int(y))}"
+            x = ax + (sw - w) / 2
+            y = ay + (sh - h) * y_frac
+        x, y = max(ax, min(x, ax + sw - w)), max(ay, min(y, ay + sh - h))
+        spec += f"+{int(x * s)}+{int(y * s)}"  # "+-5" (monitor on the left) is valid for Tk and for CTk
     if spec:
         window.geometry(spec)
+    keep_on_screen(window)
+
+
+def _work_area(window) -> tuple[int, int, int, int]:
+    from . import frameless
+
+    return (frameless.work_area(window)
+            or (0, 0, window.winfo_screenwidth(), window.winfo_screenheight() - int(48 * window_scaling(window))))
+
+
+def keep_on_screen(window) -> None:
+    """Keep a window inside the work area whatever resizes it later.
+
+    When the scale changes CustomTkinter multiplies the current size (also of a maximized window) by the
+    new factor and un-maximizes it: the window then ends up larger than the screen. After every scale
+    change the window is maximized again, or fitted; a window that merely grew too large is fitted too.
+    Moving a window partly off screen by hand is left alone.
+    """
+    if getattr(window, "_keep_on_screen", False):
+        return
+    window._keep_on_screen = True
+    st = {"zoomed": False, "scaling": False, "job": None, "tries": 0}
+
+    def is_zoomed() -> bool:
+        return window.state() == "zoomed"
+
+    def settle():
+        st["job"] = None
+        try:
+            if not window.winfo_exists() or window.state() in ("withdrawn", "iconic"):
+                st["scaling"] = False
+                return
+            from . import frameless
+
+            rescaled = st["scaling"]
+            s = window_scaling(window) or 1.0
+            ax, ay, aw, ah = _work_area(window)
+            want = getattr(window, "_wanted_min", None)
+            if want:                                   # a minimum larger than the screen would win over any size
+                window.minsize(int(min(want[0], aw / s)), int(min(want[1], ah / s)))
+            if getattr(window, "_frameless_done", False):
+                frameless.make_frameless(window, border_color=BORDER_STRONG)     # no-op if still in place
+            hook = getattr(window, "on_rescaled", None)
+            if rescaled and hook is not None:
+                hook()
+                window.update_idletasks()
+            if rescaled and st["zoomed"]:
+                window.after(150, rezoom, 4)           # Configure events stay ignored until it is done
+                return
+            st["scaling"] = False
+            if not is_zoomed():
+                w, h = window.winfo_width(), window.winfo_height()
+                x, y = window.winfo_rootx(), window.winfo_rooty()
+                too_big = w > aw + 2 or h > ah + 2
+                outside = x < ax - 2 or y < ay - 2 or x + w > ax + aw + 2 or y + h > ay + ah + 2
+                if any(window.resizable()) and (too_big or (rescaled and outside)):
+                    w, h = min(w, aw), min(h, ah)
+                    x, y = max(ax, min(x, ax + aw - w)), max(ay, min(y, ay + ah - h))
+                    window.geometry(f"{int(w / s)}x{int(h / s)}+{int(x)}+{int(y)}")
+        except tk.TclError:
+            pass
+
+    def rezoom(tries: int):
+        """Maximize again and check that it stayed so: a late size request can undo it."""
+        try:
+            if not window.winfo_exists() or window.state() in ("withdrawn", "iconic"):
+                st["scaling"] = False
+                return
+            _x, _y, aw, ah = _work_area(window)
+            ok = is_zoomed() and abs(window.winfo_width() - aw) <= 2 and abs(window.winfo_height() - ah) <= 2
+            if ok or tries <= 0:
+                st["scaling"] = False
+                return
+            if is_zoomed():
+                window.state("normal")
+            window.state("zoomed")
+            window.after(500, rezoom, tries - 1)
+        except tk.TclError:
+            pass
+
+    def schedule(ms: int):
+        if st["job"] is not None:
+            window.after_cancel(st["job"])
+        st["job"] = window.after(ms, settle)
+
+    def on_configure(e):
+        if e.widget is not window or st["scaling"]:
+            return
+        st["zoomed"] = is_zoomed()
+        _x, _y, aw, ah = _work_area(window)
+        if not st["zoomed"] and (e.width > aw + 2 or e.height > ah + 2) and st["tries"] < 5:
+            st["tries"] += 1                           # bounded: never fight with the window manager
+            schedule(300)
+
+    def on_scale(_widget, _window):
+        if window.state() not in ("withdrawn", "iconic"):
+            st["scaling"], st["tries"] = True, 0
+            schedule(1400)                             # CTk restores its own min/max size after 1000 ms
+
+    tk.Misc.bind(window, "<Configure>", on_configure, add="+")
+    ctk.ScalingTracker.add_window(on_scale, window)

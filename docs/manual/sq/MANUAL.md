@@ -186,12 +186,15 @@ Kutia **Burimet e përdorura nga DocIndexer** tregon CPU-në dhe RAM-in që ka p
 | **⑤** | **Kërko në të dhëna** | Teksti, metadatat, arkivat dhe bazat e të dhënave që përfshihen. |
 | **⑥** | **Filtrat** | Datat, madhësia dhe gjuha; **Pastro filtrat** i heq. |
 | **⑦** | **Ruaj dhe eksporto** | Ruan kërkimin, hap kërkimet e ruajtura, eksporton rezultatet. |
-| **⑧** | **Rezultatet** | Një klik e shfaq dokumentin në pamjen paraprake. |
-| **⑨** | **Pamja paraprake** | Faqet, përputhjet e theksuara, rëndësia dhe shënimi, **Hap origjinalin**. |
+| **⑧** | **Rezultatet** | Një klik shfaq tekstin dhe pamjen paraprake të dokumentit. |
+| **⑨** | **Teksti i nxjerrë** | Teksti i faqes së gjetur, me fjalët e theksuara. |
+| **⑩** | **Pamja paraprake** | Faqja e vërtetë, përputhjet në kornizë, **Hap origjinalin**. |
+| **⑪** | **Rëndësia dhe shënimi** | Ngjyra dhe shënimi i dokumentit të zgjedhur. |
+| **⑫** | **⧉** | E shkëput panelin në dritaren e vet (e ka edhe teksti i nxjerrë). |
 
 **Çfarë të shkruani.** Në kutinë e madhe shkruani një kërkim për rresht; çdo rresht ka ngjyrën e vet, që e gjeni përsëri në rezultate dhe në paraparje, dhe rreshtat vlejnë si alternativa (mjafton që të shfaqet njëri). Në një rresht duhet të shfaqen të gjitha fjalët, edhe si fillim fjale; shkronjat e mëdha dhe theksat nuk kanë rëndësi; një frazë "në thonjëza" kërkohet ashtu siç është. Shtypni **Kërko** ose Ctrl+Enter.
 
-**Opsionet** në të djathtë të kutisë:
+**Opsionet** nën kuti:
 
 - **E avancuar**: çdo rresht përdor sintaksën e plotë: `AND`, `OR`, `NOT`, `"frazë e saktë"`, `rrënjë*`, `NEAR(a b, 5)`.
 - **Vetëm dokumentet e rëndësishme**: vetëm skedarët të cilëve u keni dhënë një ngjyrë (shih [kapitullin 9](#9-rëndësia-dhe-shënimet)).
@@ -205,9 +208,15 @@ Kutia **Burimet e përdorura nga DocIndexer** tregon CPU-në dhe RAM-in që ka p
 - **Kërko në të dhëna**: teksti i dokumenteve, metadatat (ExifTool), skedarët brenda arkivave, përmbajtja e bazave të të dhënave.
 - **Filtrat**: periudha (**Ndryshuar** ose **Krijuar**, datat në formatin vvvv-mm-dd, ose vetëm vvvv ose vvvv-mm), madhësia në MB, **gjuha e dokumentit** (njihet vetë për çdo skedar). **Pastro filtrat** i heq të gjitha.
 
-**Rezultatet.** Mbi tabelë ka një buton për çdo lloj skedari të gjetur (.pdf, .docx...) me numrin e rezultateve: një klikim e fsheh ose e shfaq atë lloj, **Të gjitha** dhe **Asnjë** i ndryshojnë të gjitha. Kolonat janë rëndësia, emri, dosja, faqja, përshtatshmëria, data e krijimit dhe një fragment me fjalët e ngjyrosura; një klikim mbi kokën e kolonës e rendit. Nën tabelë është teksti i nxjerrë i faqes së gjetur, me fjalët e theksuara.
+**Rezultatet.** Mbi tabelë ka një buton për çdo lloj skedari të gjetur (.pdf, .docx...) me numrin e rezultateve: një klikim e fsheh ose e shfaq atë lloj, **Të gjitha** dhe **Asnjë** i ndryshojnë të gjitha. Kolonat janë rëndësia, emri, lloji, dosja, faqja, përshtatshmëria, datat e krijimit dhe të ndryshimit dhe një fragment me fjalët e ngjyrosura; një klikim mbi kokën e kolonës e rendit, një klikim tjetër e kthen renditjen. Nëse kolonat nuk nxihen të gjitha, shiriti poshtë i lëviz bashkë rreshtat dhe kokat e kolonave.
 
-**Paraparja** në të djathtë tregon faqen e vërtetë të dokumentit me përputhjet në kornizë: shigjetat ndryshojnë faqen, **−**, **Përshtat** dhe **+** ndryshojnë zmadhimin (edhe rrota e miut), **◀ Përputhje** dhe **Përputhje ▶** kalojnë nga një gjetje te tjetra, **Hap origjinalin** (ose një klikim i dyfishtë mbi rezultatin) e hap skedarin me programin e tij. Për dokumentet Office paraparja përgatitet me Office dhe mund të zgjasë disa sekonda.
+**Teksti i nxjerrë**, poshtë majtas, është teksti i faqes së gjetur, me fjalët e theksuara; ai ndjek përputhjen që tregohet në paraparje.
+
+**Paraparja**, poshtë djathtas, tregon faqen e vërtetë të dokumentit me përputhjet në kornizë: shigjetat ndryshojnë faqen, **−**, **Përshtat** dhe **+** ndryshojnë zmadhimin (rrota e miut e lëviz faqen), **◀ Përputhje** dhe **Përputhje ▶** kalojnë nga një gjetje te tjetra, **Hap origjinalin** (ose një klikim i dyfishtë mbi rezultatin) e hap skedarin me programin e tij. Për dokumentet Office paraparja përgatitet me Office dhe mund të zgjasë disa sekonda.
+
+**Rëndësia dhe shënimi.** Rreshti në fund të faqes i jep dokumentit të zgjedhur një ngjyrë dhe një shënim (shih [kapitullin 9](#9-rëndësia-dhe-shënimet)).
+
+**Hapësira dhe dritaret.** Tërhiqni ndarësit për t'u dhënë më shumë vend rezultateve, tekstit ose paraparjes. Butoni ⧉ i tekstit të nxjerrë ose i paraparjes e shkëput atë panel në dritaren e vet, e përshtatshme për një monitor të dytë, që vazhdon të ndjekë rezultatin e zgjedhur; për ta kthyer në vend, shtypni përsëri ⧉ ose mbyllni dritaren. DocIndexer i mban mend panelet e shkëputura dhe pozicionin e tyre. Në ekranet e vogla shpjegimi lart lexohet duke kaluar miun mbi **ⓘ**, pranë **Kërko**.
 
 **Hapja e dosjes së një rezultati.** Një klikim në qelizën **Dosja** të një rezultati hap dosjen në File Explorer me skedarin tashmë të zgjedhur. E njëjta gjë vlen në skedat **Dokumentet** dhe **Të rëndësishme**.
 

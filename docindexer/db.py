@@ -619,6 +619,48 @@ class Database:
                 f"SELECT {_DOC_FIELDS} FROM {_DOC_JOIN} WHERE p.sha256 IN ({','.join('?' * len(chunk))})", chunk)]
         return out
 
+    def lang_todo(self) -> list[str]:
+        """Contenuti la cui lingua è stata riconosciuta con una versione precedente di lang.detect()."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key='lang_v'").fetchone()
+        if row and row[0] == lang.VERSION:
+            return []
+        return [r[0] for r in self.conn.execute("SELECT sha256 FROM files WHERE status='done' AND char_count > 0")]
+
+    def lang_done(self) -> None:
+        with self.transaction() as c:
+            c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('lang_v', ?)", (lang.VERSION,))
+
+    def refresh_langs(self, shas: list[str]) -> int:
+        """Ricalcola la lingua dal testo già salvato (nessun file viene riletto). Ritorna quante sono cambiate."""
+        changes = []
+        for sha in shas:
+            row = self.conn.execute("SELECT lang, char_count FROM files WHERE sha256=? AND status='done'",
+                                    (sha,)).fetchone()
+            if row is None:
+                continue
+            try:
+                new = lang.detect(self._lang_text(sha, row[1] or 0))
+            except Exception:  # noqa: BLE001  (un testo illeggibile non deve fermare gli altri: resta com'era)
+                continue
+            if new != row[0]:
+                changes.append((new, sha))
+        if changes:
+            with self.transaction() as c:
+                c.executemany("UPDATE files SET lang=? WHERE sha256=? AND status='done'", changes)
+        return len(changes)
+
+    def _lang_text(self, sha256: str, chars: int) -> str:
+        if chars <= 20_000_000:
+            return self.text_of(sha256)
+        # testo enorme: solo alcune pagine, distribuite in tutto il documento
+        ids = [r[0] for r in self.conn.execute(
+            "SELECT id FROM document_contents WHERE sha256=? ORDER BY page_no", (sha256,))]
+        if not ids:
+            return self.text_of(sha256)
+        ids = ids[::max(1, len(ids) // 10)]
+        return "\n".join(lang.sample(unpack(self.conn.execute(
+            "SELECT content FROM document_contents WHERE id=?", (i,)).fetchone()[0])) for i in ids)
+
     def languages(self) -> list[tuple[str, int]]:
         """Lingue dei documenti indicizzati con il numero di file (per il filtro della ricerca)."""
         return [(r[0], r[1]) for r in self.conn.execute(
