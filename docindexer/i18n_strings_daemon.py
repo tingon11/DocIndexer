@@ -277,4 +277,7 @@ STRINGS = {
 "OPPURE": ("OR", "OU", "ODER", "O", "Ή", "OSE", "LUB"),
 "inizio riga": ("line start", "début de ligne", "Zeilenanfang", "inicio de línea", "αρχή γραμμής", "fillim rreshti", "początek wiersza"),
 "fine riga": ("line end", "fin de ligne", "Zeilenende", "fin de línea", "τέλος γραμμής", "fund rreshti", "koniec wiersza"),
+"Stacca in una finestra": ("Detach into a window", "Détacher dans une fenêtre", "In eigenes Fenster lösen", "Separar en una ventana", "Απόσπαση σε παράθυρο", "Shkëput në një dritare", "Odłącz do osobnego okna"),
+"Riaggancia": ("Re-attach", "Rattacher", "Wieder andocken", "Volver a acoplar", "Επανασύνδεση", "Ribashko", "Przyłącz ponownie"),
+"Anteprima": ("Preview", "Aperçu", "Vorschau", "Vista previa", "Προεπισκόπηση", "Pamja paraprake", "Podgląd"),
 }

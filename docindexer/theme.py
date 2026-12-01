@@ -659,7 +659,7 @@ def place_window(window, width: float | None = None, height: float | None = None
                  size: bool = True) -> None:
     """Size and position a window in logical units (the ones CustomTkinter's geometry() expects).
 
-    CustomTkinter multiplies the whole "WxH+X+Y" string by the window scaling, while winfo_*()
+    CustomTkinter multiplies the size (not the position) by the window scaling, while winfo_*()
     return physical pixels: everything is converted here, so windows stay centered and are never
     larger than the screen, at any resolution and zoom. width/height None = requested size.
     """
@@ -669,7 +669,7 @@ def place_window(window, width: float | None = None, height: float | None = None
     except Exception:  # noqa: BLE001
         pass
     ax, ay, aw, ah = (v / s for v in _work_area(window))       # without the taskbar
-    sw, sh = aw, ah
+    sw, sh = aw, ah - 40 / s          # the hidden Windows title bar (about 30 px) is added to the height
     w = width if width is not None else window.winfo_reqwidth() / s
     h = height if height is not None else window.winfo_reqheight() / s
     w, h = int(min(w, sw * 0.96)), int(min(h, sh * 0.96))
@@ -689,7 +689,7 @@ def place_window(window, width: float | None = None, height: float | None = None
             x = ax + (sw - w) / 2
             y = ay + (sh - h) * y_frac
         x, y = max(ax, min(x, ax + sw - w)), max(ay, min(y, ay + sh - h))
-        spec += f"+{int(x)}+{int(y)}"          # "+-5" (monitor on the left) is valid for Tk and for CTk
+        spec += f"+{int(x * s)}+{int(y * s)}"  # "+-5" (monitor on the left) is valid for Tk and for CTk
     if spec:
         window.geometry(spec)
     keep_on_screen(window)
@@ -750,7 +750,7 @@ def keep_on_screen(window) -> None:
                 if any(window.resizable()) and (too_big or (rescaled and outside)):
                     w, h = min(w, aw), min(h, ah)
                     x, y = max(ax, min(x, ax + aw - w)), max(ay, min(y, ay + ah - h))
-                    window.geometry(f"{int(w / s)}x{int(h / s)}+{int(x / s)}+{int(y / s)}")
+                    window.geometry(f"{int(w / s)}x{int(h / s)}+{int(x)}+{int(y)}")
         except tk.TclError:
             pass
 

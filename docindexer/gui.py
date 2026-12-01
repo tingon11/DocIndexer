@@ -23,6 +23,7 @@ from . import __version__, dpi, ocr, portable_drive, preview, shellmenu, theme, 
 from .i18n import LANGUAGES, language, set_language, tr
 from .textnorm import fold
 from . import daemon_ui, frameless
+from . import dialogs
 from . import dialogs as messagebox   # avvisi e domande nel tema, senza barra di Windows
 from .dialogs import apply_frameless, hide_until_ready, window_buttons
 from .indexer import Indexer
@@ -232,6 +233,93 @@ def attach_tooltip(widget, text: str):
     widget.bind("<Button-1>", hide, add="+")
 
 
+def detach_button(master, command, detached: bool):
+    """Small button that moves a pane to its own window, or back."""
+    b = ctk.CTkButton(master, text="⧉", width=30, height=26, fg_color="transparent", hover_color=theme.HOVER,
+                      text_color=theme.TEXT_DIM, command=command)
+    attach_tooltip(b, tr("Riaggancia") if detached else tr("Stacca in una finestra"))
+    return b
+
+
+class PaneWindow(ctk.CTkToplevel):
+    """A pane of the search page in a window of its own. Closing it puts the pane back in the page."""
+
+    def __init__(self, page: "SearchPage", which: str, title: str, state: dict):
+        super().__init__(page.app)
+        self.page, self.which = page, which
+        hidden = page.app.state() == "withdrawn"
+        self.withdraw()
+        dialogs.decorate(self, title, on_close=lambda: page.attach(which))
+        self.body = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0)
+        self.body.pack(fill="both", expand=True, padx=8, pady=8)
+        if {"x", "y", "w", "h"} <= set(state):
+            self._restore(state)
+        else:
+            theme.place_window(self, 820, 620, master=page.app, min_size=(420, 260))
+        self._save_job = None
+        self._zoomed = bool(state.get("zoomed"))
+        if not hidden:
+            self.deiconify()
+        self.after(60, self._settle, 100)
+
+    def _restore(self, st: dict):
+        """Where it was, inside the work area of the nearest monitor (the second one may be gone)."""
+        s = theme.window_scaling(self) or 1.0
+        w, h, x, y = (int(st[k]) for k in ("w", "h", "x", "y"))
+        area = frameless.work_area_at(x, y, w * s, h * s) or theme._work_area(self)
+        ax, ay, aw, ah = area
+        w, h = int(min(w, aw / s)), int(min(h, ah / s))
+        x, y = max(ax, min(x, int(ax + aw - w * s))), max(ay, min(y, int(ay + ah - h * s)))
+        self._wanted_min = (420, 260)
+        self.minsize(min(420, w), min(260, h))
+        self._spec = f"{w}x{h}+{x}+{y}"
+        self.geometry(self._spec)
+        theme.keep_on_screen(self)
+
+    _spec = ""
+
+    def _settle(self, tries: int):
+        """Once Windows' title bar is gone (its height would be added to the window): exact size, and from
+        here on moves and resizes are remembered."""
+        if frameless.IS_WINDOWS and not getattr(self, "_frameless_done", False) and tries > 0:
+            self.after(60, self._settle, tries - 1)
+            return
+        if self._spec:
+            self.geometry(self._spec)
+        if self._zoomed:
+            self.after(200, lambda: self.state() != "withdrawn" and self.state("zoomed"))
+        self.after(600, lambda: tk.Misc.bind(self, "<Configure>", self._moved, add="+"))
+
+    def place(self) -> dict:
+        """Size (logical) and position (desktop pixels) to save; unchanged ones while maximized or hidden."""
+        old = dict(self.page.app.cfg.search_panes.get(self.which) or {})
+        state = self.state()
+        if state == "normal" and self.winfo_width() > 50:
+            s = theme.window_scaling(self) or 1.0
+            size, *pos = tk.Wm.geometry(self).replace("+-", "+~").replace("+", " ").split()
+            w, h = (int(v) for v in size.split("x"))
+            if len(pos) == 2:
+                old.update(w=round(w / s), h=round(h / s), x=int(pos[0].replace("~", "-")),
+                           y=int(pos[1].replace("~", "-")))
+        if state in ("normal", "zoomed"):
+            old["zoomed"] = state == "zoomed"
+        return old
+
+    def _moved(self, e):
+        if e.widget is self:
+            if self._save_job is not None:
+                self.after_cancel(self._save_job)
+            self._save_job = self.after(1000, self._save)
+
+    def _save(self):
+        self._save_job = None
+        self.page.remember_panes()
+
+    def show_again(self):
+        self.deiconify()
+        self.after(30, apply_frameless, self)
+
+
 def style_treeview():
     """Tabelle ttk con lo stile di PCSnex."""
     theme.style_tables(tk._default_root)
@@ -336,7 +424,10 @@ class PreviewPanel(ctk.CTkFrame):
     MIN_ZOOM, MAX_ZOOM = 0.2, 8.0
     MANY_HITS = 100     # oltre queste occorrenze nel documento l'anteprima non si carica da sola
 
-    def __init__(self, master, app: "App"):
+    def __init__(self, master, app: "App", notes: "AnnotationBar | None" = None, on_detach=None,
+                 detached: bool = False):
+        """notes: importance and notes kept outside the panel (default: a block inside it).
+        on_detach: button that moves the panel to its own window, or back (detached)."""
         super().__init__(master, corner_radius=8)
         self.app = app
         self.kind: str | None = None       # pdf | image | text
@@ -359,6 +450,8 @@ class PreviewPanel(ctk.CTkFrame):
 
         bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.pack(fill="x", padx=8, pady=(8, 4))
+        if on_detach is not None:
+            detach_button(bar, on_detach, detached).pack(side="right", padx=(6, 0))
         self.btn_prev = ctk.CTkButton(bar, text="◀", width=34, command=lambda: self.goto(self.page - 1))
         self.btn_prev.pack(side="left")
         self.lbl_page = ctk.CTkLabel(bar, text="", width=100)
@@ -389,8 +482,25 @@ class PreviewPanel(ctk.CTkFrame):
                                           command=lambda: self.step_occ(1))
         self.btn_occ_next.pack(side="left", padx=(6, 0))
         self.lbl_occ.pack(side="left", padx=6)                 # last: it never pushes a button out
-        self.notes = AnnotationBar(self, app)
-        self.notes.pack(fill="x", padx=8, pady=(6, 0))
+        if notes is None:
+            self.notes = AnnotationBar(self, app)
+            self.notes.pack(fill="x", padx=8, pady=(6, 0))
+        else:
+            self.notes = notes
+            self._one_row = None
+
+            def flow(e):
+                one = e.width / (theme.scaling(self) or 1.0) >= 800
+                if one == self._one_row:
+                    return
+                self._one_row = one
+                if one:
+                    occ_bar.pack(in_=bar, side="left", fill="x", expand=True, padx=(10, 0), pady=0)
+                else:
+                    occ_bar.pack(in_=self, side="top", fill="x", expand=False, padx=8, pady=(4, 0), after=self.info)
+
+            tk.Misc.bind(self, "<Configure>", flow, add="+")
+            tk.Misc.bind(self, "<Configure>", lambda e: self.info._fit(), add="+")
         self.occ: list[tuple[int, int, tuple]] = []   # (pagina 0-based, gruppo, riquadro 0..1)
         self.occ_i = -1
         self.on_occurrence = None                     # callback(pagina 1-based, indice nella pagina)
@@ -412,15 +522,46 @@ class PreviewPanel(ctk.CTkFrame):
         # documento con troppe occorrenze: al posto dell'anteprima un avviso e il file originale a un clic
         self.many = ctk.CTkFrame(body, fg_color="transparent")
         self.lbl_many = ctk.CTkLabel(self.many, text="", justify="center", wraplength=380)
-        self.lbl_many.pack(pady=(40, 12), padx=16)
-        ctk.CTkButton(self.many, text=tr("Apri file originale"), command=self.open_original).pack(pady=4)
-        ctk.CTkButton(self.many, text=tr("Mostra comunque l'anteprima"), fg_color=theme.NEUTRAL,
-                      hover_color=theme.NEUTRAL_HOVER, command=self._show_anyway).pack(pady=4)
+        self.lbl_many.pack(pady=(4, 6), padx=8, fill="x")
+        theme.autowrap(self.lbl_many, 620)
+        mbtns = ctk.CTkFrame(self.many, fg_color="transparent")
+        mbtns.pack()
+        ctk.CTkButton(mbtns, text=tr("Apri file originale"), command=self.open_original).pack(side="left", padx=4)
+        ctk.CTkButton(mbtns, text=tr("Mostra comunque l'anteprima"), fg_color=theme.NEUTRAL,
+                      hover_color=theme.NEUTRAL_HOVER, command=self._show_anyway).pack(side="left", padx=4)
         self.canvas.bind("<Configure>", self._on_resize)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
         self.canvas.bind("<ButtonPress-1>", lambda e=None: e and self.canvas.scan_mark(e.x, e.y))
         self.canvas.bind("<B1-Motion>", lambda e=None: e and self.canvas.scan_dragto(e.x, e.y, gain=1))
         self._update_nav()
+
+    def destroy(self):
+        self.token += 1          # loads and counts still running in the background must not touch this panel
+        super().destroy()
+
+    def adopt(self, old: "PreviewPanel", row: dict | None):
+        """Takes over what another panel is showing (pane moved to another window): same document, page,
+        zoom and occurrence, without loading it again."""
+        self._temp_files, old._temp_files = old._temp_files, []
+        if old.kind is None:                    # nothing shown, or still loading
+            if row is not None:
+                self.show(row, old.groups)
+            return
+        for k in ("path", "page", "count", "zoom", "groups", "original", "title", "box_page", "occ", "occ_i",
+                  "_pending", "sha256", "doc_type", "_text_page", "_given_text"):
+            if hasattr(old, k):
+                setattr(self, k, getattr(old, k))
+        self._set_kind(old.kind)
+        self.info.configure(text=old.info.cget("text"))
+        self._highlight_name()
+        self._occ_state(old._occ_text)
+        if self.kind == "text":
+            self._show_text()
+        elif not self.occ:
+            self._collect_occurrences(self.token, self.kind, self.path)     # were still being looked for
+        elif 0 <= self.occ_i < len(self.occ):
+            # the page is drawn when the canvas gets its size (see _on_resize): then bring it into view
+            self.after(500, lambda t=self.token: t == self.token and self.focus_occ(self.occ_i))
 
     # ------------------------------------------------------------ carica
     def show(self, row: dict, groups: list[list[str]]):
@@ -895,13 +1036,13 @@ class AnnotationBar(ctk.CTkFrame):
     """Importanza (5 colori) e nota del file mostrato nell'anteprima. Si salvano subito nel db e
     restano legate al file anche se viene spostato, rinominato o modificato."""
 
-    def __init__(self, master, app):
+    def __init__(self, master, app, inline: bool = False):
         super().__init__(master, fg_color=theme.PANEL_2, corner_radius=4)
         self.app = app
         self.path_id = None
         self.level = 0
         row = ctk.CTkFrame(self, fg_color="transparent")
-        row.pack(fill="x", padx=8, pady=(6, 2))
+        row.pack(**({"side": "left", "padx": 8, "pady": 4} if inline else {"fill": "x", "padx": 8, "pady": (6, 2)}))
         theme.caption(row, tr("Importanza"), app.fonts).pack(side="left", padx=(0, 8))
         self.buttons = {}
         for lvl, color in theme.LEVEL_COLORS.items():
@@ -910,21 +1051,27 @@ class AnnotationBar(ctk.CTkFrame):
                               command=lambda v=lvl: self.set_level(v))
             b.pack(side="left", padx=2)
             self.buttons[lvl] = b
-        ctk.CTkButton(row, text=tr("Nessuna"), height=22, fg_color=theme.NEUTRAL, hover_color=theme.NEUTRAL_HOVER,
+        ctk.CTkButton(row, text=tr("Nessuna"), height=22, width=70 if inline else 140, fg_color=theme.NEUTRAL,
+                      hover_color=theme.NEUTRAL_HOVER,
                       font=app.fonts.small, command=lambda: self.set_level(0)).pack(side="left", padx=(6, 0))
         self.saved = ctk.CTkLabel(row, text="", text_color=theme.TEXT_DIM, font=app.fonts.small)
         self.saved.pack(side="right")
         nrow = ctk.CTkFrame(self, fg_color="transparent")
-        nrow.pack(fill="x", padx=8, pady=(2, 6))
-        self.note = ctk.CTkTextbox(nrow, height=46, wrap="word", border_width=1, border_color=theme.BORDER)
-        self.note.pack(side="left", fill="x", expand=True)
+        nrow.pack(**({"side": "left", "fill": "x", "expand": True, "padx": (0, 8), "pady": 4} if inline
+                     else {"fill": "x", "padx": 8, "pady": (2, 6)}))
+        self.note = ctk.CTkTextbox(nrow, height=30 if inline else 46, width=100 if inline else 200, wrap="word", border_width=1,
+                                   border_color=theme.BORDER)
         self.note.bind("<FocusOut>", lambda e=None: self.save_note())
         self.note.bind("<Control-s>", lambda e=None: (self.save_note(), "break")[1])
         nbtns = ctk.CTkFrame(nrow, fg_color="transparent")
-        nbtns.pack(side="left", padx=(6, 0))
-        ctk.CTkButton(nbtns, text=tr("Salva nota"), height=22, command=self.save_note).pack(fill="x")
-        ctk.CTkButton(nbtns, text=tr("Cancella nota"), height=22, command=self.clear_note,
-                      **theme.DANGER_STYLE).pack(fill="x", pady=(2, 0))
+        nbtns.pack(side="right", padx=(6, 0))
+        self.note.pack(side="left", fill="x", expand=True)      # after the buttons: it gives way to them
+        wbtn = {"width": 100} if inline else {}
+        ctk.CTkButton(nbtns, text=tr("Salva nota"), height=22, command=self.save_note, **wbtn).pack(
+            **({"side": "left"} if inline else {"fill": "x"}))
+        ctk.CTkButton(nbtns, text=tr("Cancella nota"), height=22, command=self.clear_note, **wbtn,
+                      **theme.DANGER_STYLE).pack(
+            **({"side": "left", "padx": (6, 0)} if inline else {"fill": "x", "pady": (2, 0)}))
         self.load(None)
 
     def load(self, path_id):
@@ -996,6 +1143,18 @@ class InfoText(tk.Text):
                          fg=theme.TEXT_SOFT, font=(theme.ui_font(), 10), cursor="arrow", padx=2, pady=2, takefocus=0)
         self._text = ""
         self.bind("<Key>", lambda e: "break")
+        self.bind("<Configure>", lambda e: self._fit())
+
+    def _fit(self):
+        """Height = lines after wrapping (at most 3), so a narrow panel does not cut the text."""
+        if self.winfo_width() <= 1:
+            return
+        n = self.count("1.0", "end", "displaylines")
+        n = min(3, max(1, n[0] if isinstance(n, tuple) else (n or 1)))
+        if "\n" in self._text and 1 < self.master.winfo_height() < theme.px(self, 260):
+            n = 1
+        if n != int(super().cget("height")):
+            super().configure(height=n)
 
     def configure(self, cnf=None, **kw):
         if "text" not in kw:
@@ -1006,6 +1165,7 @@ class InfoText(tk.Text):
         self.insert("1.0", self._text)
         lines = self._text.count("\n") + 1
         super().configure(state="disabled", height=min(3, max(1, lines)), **kw)
+        self.after_idle(self._fit)
 
     def cget(self, key):
         return self._text if key == "text" else super().cget(key)
@@ -1020,8 +1180,10 @@ class ResultsList(tk.Frame):
     colorare solo le parole trovate dentro l'estratto, con il colore della riga di ricerca.
     Espone la parte dell'interfaccia di Treeview usata dalla schermata di ricerca."""
 
-    COLUMNS = (("Imp.", 66), ("Nome", 200), ("Cartella", 160), ("Pag.", 56), ("Rilev.", 50),
+    COLUMNS = (("Imp.", 66), ("Nome", 200), ("Tipo", 50), ("Cartella", 160), ("Pag.", 56), ("Rilev.", 50),
                ("Creato", 128), ("Estratto", 0))
+    NARROW = {"Nome": 180, "Cartella": 136}      # small screens (logical width): the same columns stay in view
+    HEAD_END = 30000     # last tab stop of the header: its line is longer than any row, so it can always scroll
 
     def __init__(self, master):
         self.bg, fg, head_bg = theme.PANEL, theme.TEXT, theme.BG
@@ -1034,14 +1196,15 @@ class ResultsList(tk.Frame):
         bold = tkfont.Font(family=theme.mono_font(), size=9, weight="bold")
         # tab stops are physical pixels: scale the logical widths, and keep each column at least as wide
         # as its translated heading (plus room for the sort arrow)
-        self.widths = [max(theme.px(self, w), bold.measure(tr(t) + " ▼") + theme.px(self, 14)) if w else 0
+        narrow = self.NARROW if self.winfo_screenwidth() / (theme.scaling(self) or 1.0) < 1500 else {}
+        self.widths = [max(theme.px(self, narrow.get(t, w)), bold.measure(tr(t) + " ▼") + theme.px(self, 14)) if w else 0
                        for t, w in self.COLUMNS]
         stops, x = [], 0
         for w in self.widths[:-1]:
             x += w
             stops.append(x)
         self.head = tk.Text(self, height=1, wrap="none", bd=0, padx=6, pady=6, font=bold, bg=head_bg, fg=theme.TEXT_DIM,
-                            tabs=stops, cursor="arrow", highlightthickness=0)
+                            tabs=stops + [self.HEAD_END], cursor="arrow", highlightthickness=0)
         self.stops = stops
         self.on_sort = None            # callback(indice colonna) quando si clicca un'intestazione
         self.set_header()
@@ -1051,8 +1214,9 @@ class ResultsList(tk.Frame):
                             tabs=stops, cursor="arrow", highlightthickness=0, spacing1=4, spacing3=4,
                             insertwidth=0, exportselection=False)
         ys = ttk.Scrollbar(self, orient="vertical", command=self.text.yview)
-        xs = ttk.Scrollbar(self, orient="horizontal", command=self._xview)
-        self.text.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
+        xs = ttk.Scrollbar(self, orient="horizontal", command=self.text.xview)
+        self._xs = xs
+        self.text.configure(yscrollcommand=ys.set, xscrollcommand=self._xscrolled)
         self.grid_rowconfigure(1, weight=1)
         self.grid_columnconfigure(0, weight=1)
         self.head.grid(row=0, column=0, sticky="ew")
@@ -1089,8 +1253,10 @@ class ResultsList(tk.Frame):
             titles[col] += " ▼" if rev else " ▲"
         self.head.configure(state="normal")
         self.head.delete("1.0", "end")
-        self.head.insert("1.0", "\t".join(titles))
+        self.head.insert("1.0", "\t".join(titles) + "\t")       # last tab: up to HEAD_END
         self.head.configure(state="disabled")
+        if hasattr(self, "_xs"):
+            self.after(30, self._sync_head)                        # when the rows have been laid out again
 
     def _head_click(self, e):
         # colonna = numero di tabulazioni prima del punto cliccato (vale anche con la tabella scorsa)
@@ -1100,9 +1266,18 @@ class ResultsList(tk.Frame):
             self.on_sort(col)
         return "break"
 
-    def _xview(self, *args):
-        self.text.xview(*args)
-        self.head.xview(*args)
+    def _xscrolled(self, first, last):
+        """Any horizontal scroll of the rows (bar, keys, wheel, selection): the header follows."""
+        self._xs.set(first, last)
+        self._sync_head()
+
+    def _sync_head(self):
+        # in pixels: the two texts have lines of different length, so the same fraction is a different place
+        info = self.text.dlineinfo("@0,0")
+        offset = int(self.text.cget("padx")) - info[0] if info else 0
+        self.head.xview_moveto(0)
+        if offset > 0:
+            self.head.xview_scroll(offset, "pixels")
 
     def _fit(self, value: str, width: int) -> str:
         if not width or self.font.measure(value) <= width - theme.px(self, 12):
@@ -1153,7 +1328,7 @@ class ResultsList(tk.Frame):
         return iid
 
     # ------------------------------------------------------------ tooltip
-    FOLDER_COL = 2      # index of "Cartella" in COLUMNS: a click there opens the folder in Explorer
+    FOLDER_COL = 3      # index of "Cartella" in COLUMNS: a click there opens the folder in Explorer
 
     def _cell_at(self, e) -> tuple[int, int] | None:
         """(row line, column index) under the mouse, or None outside the rows."""
@@ -1180,7 +1355,7 @@ class ResultsList(tk.Frame):
         full = self._full[line - 1][ncol]
         shown = self.text.get(f"{line}.0", f"{line}.end").split("	")[ncol]
         path = self._paths[line - 1]
-        if ncol in (1, 2) and path:   # Nome e Cartella: sempre il percorso completo
+        if ncol in (1, self.FOLDER_COL) and path:   # Nome e Cartella: sempre il percorso completo
             full = path if ncol == 1 else os.path.dirname(path)
         elif shown == full:
             return self._hide_tip()   # non troncato
@@ -1227,6 +1402,7 @@ class ResultsList(tk.Frame):
     def see(self, iid):
         if iid in self._items:
             self.text.see(f"{self._items.index(iid) + 1}.0")
+            self.after(30, self._sync_head)
 
     def _click(self, e):
         self.text.tag_remove("sel", "1.0", "end")
@@ -1325,27 +1501,37 @@ class SearchPage(ctk.CTkFrame):
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(side="left", fill="both", expand=True)
 
-        ctk.CTkLabel(body, text=tr("Ricerca"), font=app.h1).pack(anchor="w", pady=(0, 4))
-        ctk.CTkLabel(body, text=tr("Una ricerca per riga, ognuna con il suo colore: le righe sono in OR. In ogni riga "
-                                "devono comparire tutte le parole (anche come inizio parola); \"tra virgolette\" = frase. Avanzata: ogni riga usa "
-                                'AND, OR, NOT, "frase esatta", radice*, NEAR(a b, 5).  Ctrl+Invio per cercare.')
-                     + " " + tr("Regex: espressione regolare sul testo, con l'editor dei pattern pronti."),
-                     wraplength=1000, justify="left", anchor="w",
-                     text_color=theme.TEXT_DIM).pack(anchor="w", fill="x", pady=(0, 8))
-        theme.autowrap(body.winfo_children()[-1], 1000)
+        head = ctk.CTkFrame(body, fg_color="transparent")
+        head.pack(fill="x", pady=(0, 4))
+        ctk.CTkLabel(head, text=tr("Ricerca"), font=app.h1).pack(side="left")
+        help_text = (tr("Una ricerca per riga, ognuna con il suo colore: le righe sono in OR. In ogni riga "
+                        "devono comparire tutte le parole (anche come inizio parola); \"tra virgolette\" = frase. Avanzata: ogni riga usa "
+                        'AND, OR, NOT, "frase esatta", radice*, NEAR(a b, 5).  Ctrl+Invio per cercare.')
+                     + " " + tr("Regex: espressione regolare sul testo, con l'editor dei pattern pronti."))
+        self.help = ctk.CTkLabel(body, text=help_text, wraplength=1000, justify="left", anchor="w",
+                                 text_color=theme.TEXT_DIM)
+        theme.autowrap(self.help)
+        self.help_head, self._help_shown = head, None
 
-        row = ctk.CTkFrame(body, fg_color="transparent")
-        row.pack(fill="x", pady=(0, 10))
-        self.query = ctk.CTkTextbox(row, height=96, wrap="none", border_width=2,
+        # top band: search on the left, results on the right; below, at full width, text and preview
+        px = lambda n: theme.px(body, n)       # plain tk PanedWindow sizes are physical pixels
+        self.vpane = tk.PanedWindow(body, orient="vertical", sashwidth=px(6), bd=0, bg=theme.BG)
+        self.vpane.pack(fill="both", expand=True)
+        self.top = ctk.CTkFrame(self.vpane, fg_color="transparent")
+        self.form = form = ctk.CTkFrame(self.top, fg_color="transparent")
+        form.pack(side="left", fill="y", padx=(0, 12))
+        self.query = ctk.CTkTextbox(form, height=64, wrap="none", border_width=2,
                                     font=ctk.CTkFont(size=14))
-        self.query.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.query.pack(fill="both", expand=True)
         self.query.bind("<Control-Return>", lambda e=None: (self.search(), "break")[1])
         self.query.bind("<KeyRelease>", lambda e=None: self.color_query())
         self.query.bind("<<Paste>>", lambda e=None: self.after(10, self.color_query))
-        side = ctk.CTkFrame(row, fg_color="transparent")
-        side.pack(side="left", fill="y")
-        ctk.CTkButton(side, text=tr("Cerca"), width=110, height=36, command=self.search).pack(pady=(0, 6))
-        side = ctk.CTkFrame(side, fg_color="transparent")          # options: see _flow_options
+        go = ctk.CTkFrame(form, fg_color="transparent")
+        go.pack(fill="x", pady=(6, 6))
+        ctk.CTkButton(go, text=tr("Cerca"), width=110, height=32, command=self.search).pack(side="left")
+        self.help_sign = ctk.CTkLabel(go, text="ⓘ", text_color=theme.ACCENT, font=app.h1, cursor="hand2")
+        attach_tooltip(self.help_sign, help_text)
+        side = ctk.CTkFrame(form, fg_color="transparent")
         side.pack(anchor="w")
         self.options = [ctk.CTkCheckBox(side, text=tr("Avanzata"), variable=self.boolean)]
         self.important = tk.BooleanVar(value=False)
@@ -1404,42 +1590,40 @@ class SearchPage(ctk.CTkFrame):
         self.cf_list.pack(fill="both", expand=True, padx=2, pady=(0, 8))
         fz = ctk.CTkFrame(side, fg_color="transparent")
         self.options.append(fz)
-        self._opt_cols = 0
-        self._flow_options()
-        tk.Misc.bind(self, "<Configure>", lambda e: self._flow_options(), add="+")
+        rows = (len(self.options) + 1) // 2
+        for i, w in enumerate(self.options):
+            w.grid(row=i % rows, column=i // rows, sticky="w", padx=(0 if i < rows else 14, 0),
+                   pady=(0 if i % rows == 0 else 4, 0))
         ctk.CTkLabel(fz, text=tr("Fuzzy (errori):")).pack(side="left", padx=(0, 6))
         self.fuzzy = tk.StringVar(value="No")
         ctk.CTkSegmentedButton(fz, values=["No", "1", "2", "3", "4"], variable=self.fuzzy).pack(side="left")
 
-        bar = ctk.CTkFrame(body, fg_color="transparent")
-        bar.pack(fill="x", pady=(0, 8))
-        small_btn = {"height": 28, "fg_color": theme.NEUTRAL, "hover_color": theme.NEUTRAL_HOVER}
-        ctk.CTkButton(bar, text=tr("Salva ricerca..."), width=140, command=self.save_search, **small_btn).pack(
-            side="left")
-        self.btn_saved = ctk.CTkButton(bar, text=tr("Ricerche salvate"), width=170, command=self.open_saved,
-                                       **small_btn)
-        self.btn_saved.pack(side="left", padx=6)
-        ctk.CTkButton(bar, text=tr("Esporta risultati..."), width=160, command=self.export_results,
-                      **small_btn).pack(side="left")
+        bar = ctk.CTkFrame(form, fg_color="transparent")
+        bar.pack(fill="x", pady=(8, 2))
+        small_btn = {"height": 28, "width": 10, "font": app.fonts.small, "fg_color": theme.NEUTRAL,
+                     "hover_color": theme.NEUTRAL_HOVER}
+        ctk.CTkButton(bar, text=tr("Salva ricerca..."), command=self.save_search, **small_btn).pack(
+            side="left", fill="x", expand=True)
+        self.btn_saved = ctk.CTkButton(bar, text=tr("Ricerche salvate"), command=self.open_saved, **small_btn)
+        self.btn_saved.pack(side="left", fill="x", expand=True, padx=6)
+        ctk.CTkButton(bar, text=tr("Esporta risultati..."), command=self.export_results,
+                      **small_btn).pack(side="left", fill="x", expand=True)
         # visibile solo mentre una ricerca regex lavora (gira in un processo separato, si può fermare)
-        self.btn_stop = ctk.CTkButton(bar, text=tr("Ferma ricerca"), width=130, height=28, fg_color=theme.WARN_BTN,
+        self.btn_stop = ctk.CTkButton(go, text=tr("Ferma ricerca"), width=130, height=32, fg_color=theme.WARN_BTN,
                                       hover_color=theme.WARN_BTN_HOVER, command=self.stop_regex)
         self._rx_proc = None
         self._rx_groups: list = []
         self._reselect = None
-        self.notice = ctk.CTkLabel(bar, text="", text_color=theme.WARN, anchor="w", corner_radius=6)
-        self.notice.pack(side="left", padx=12)
         self._notice_job = None
         self.update_saved_badge()
 
-        sash_bg = theme.BG
-        px = lambda n: theme.px(body, n)       # plain tk PanedWindow sizes are physical pixels
-        hpane = tk.PanedWindow(body, orient="horizontal", sashwidth=px(6), bd=0, bg=sash_bg)
-        hpane.pack(fill="both", expand=True)
-
-        left = tk.PanedWindow(hpane, orient="vertical", sashwidth=px(6), bd=0, bg=sash_bg)
+        # ---- risultati: in alto a destra, per tutta l'altezza della fascia
+        results_box = tk.Frame(self.top, bg=theme.BG)
+        results_box.pack(side="left", fill="both", expand=True)
+        self.notice = ctk.CTkLabel(results_box, text="", text_color=theme.WARN, anchor="w", justify="left",
+                                   corner_radius=6)
+        theme.autowrap(self.notice, pad=16)
         # sopra la tabella: un pulsante per ogni estensione presente nei risultati, per filtrarli
-        results_box = tk.Frame(left, bg=theme.BG)
         self.ext_bar = tk.Frame(results_box, bg=theme.BG)
         self.ext_bar.pack(fill="x")
         self.ext_bar.bind("<Configure>", lambda e=None: self._flow_ext(getattr(e, "width", None)))
@@ -1454,33 +1638,219 @@ class SearchPage(ctk.CTkFrame):
         self._sort = None
         self.tree.bind("<<TreeviewSelect>>", self.on_select)
         self.tree.bind("<<ResultOpen>>", lambda e=None: self.preview.open_original())
-        left.add(results_box, minsize=px(140), height=px(300))
 
-        bottom = ctk.CTkFrame(left, fg_color="transparent")
+        # ---- sotto, a tutta larghezza: testo estratto e anteprima con importanza e note
+        bottom = ctk.CTkFrame(self.vpane, fg_color="transparent")
         self.lbl = ctk.CTkLabel(bottom, text="", anchor="w")
-        self.lbl.pack(fill="x", pady=(6, 2))
-        self.raw = ctk.CTkTextbox(bottom, wrap="word")
-        self.raw.pack(fill="both", expand=True)
-        left.add(bottom, minsize=px(120))
-
-        self.preview = PreviewPanel(hpane, app)
-        self.preview.on_occurrence = self.sync_raw
+        self.lbl.pack(fill="x")
+        self.notes = AnnotationBar(bottom, app, inline=True)           # importance and notes, full width
+        self.notes.pack(side="bottom", fill="x", pady=(6, 0))
+        self.hpane = tk.PanedWindow(bottom, orient="horizontal", sashwidth=px(6), bd=0, bg=theme.BG)
+        self.hpane.pack(fill="both", expand=True)
         self.raw_hits: list[str] = []
         self.raw_page = None
-        hpane.add(left, minsize=px(320), width=px(560))
-        hpane.add(self.preview, minsize=px(300))
+        self._raw_args = None                    # what the text pane shows, to draw it again elsewhere
+        self._raw_cur = None                     # occurrence marked in it
+        self.windows: dict[str, PaneWindow] = {}         # panes in a window of their own
+        self._panes_opened = False
+        self.bottom = bottom
+        self._make_raw(self.hpane)
+        self.preview = self._make_preview(self.hpane)
+        self._dock()
+        self.vpane.add(self.top, minsize=px(200))
+        self.vpane.add(bottom, minsize=px(self.MIN_BOTTOM))
+        self.split = {"v": 0.45, "h": 0.4}      # share of the first pane; follows the sash when it is dragged
+        self._split_job = None
+        for w in (self.vpane, self.hpane, self.form):
+            tk.Misc.bind(w, "<Configure>", self._split_later, add="+")
+        self.vpane.bind("<ButtonRelease-1>", lambda e=None: self._sash_moved("v"))
+        self.hpane.bind("<ButtonRelease-1>", lambda e=None: self._sash_moved("h"))
+        self._fit_head()
+        tk.Misc.bind(self, "<Configure>", lambda e: self._fit_head(), add="+")
 
-    def _flow_options(self):
-        """Search options in one column, or in two when the window is short (more room for the results)."""
+    MIN_BOTTOM = 230       # preview zone, logical pixels
+
+    # ------------------------------------------------------------ disposizione
+    def _fit_head(self):
+        """Title and explanation; on very short windows only a sign next to Cerca, with the text as tooltip."""
         h = self.winfo_height() / (theme.scaling(self) or 1.0)
-        cols = 2 if 1 < h < 640 else 1
-        if cols == self._opt_cols:
+        show = not 1 < h < 590
+        if show == self._help_shown:
             return
-        self._opt_cols = cols
-        rows = (len(self.options) + cols - 1) // cols
-        for i, w in enumerate(self.options):
-            w.grid(row=i % rows, column=i // rows, sticky="w", padx=(0 if i < rows else 14, 0),
-                   pady=(0 if i % rows == 0 else 4, 0))
+        self._help_shown = show
+        if show:
+            self.help_sign.pack_forget()
+            self.help_head.pack(fill="x", pady=(0, 4), before=self.vpane)
+            self.help.pack(fill="x", pady=(0, 8), after=self.help_head)
+        else:
+            self.help.pack_forget()
+            self.help_head.pack_forget()
+            self.help_sign.pack(side="right", padx=(10, 0))
+
+    def _split_later(self, _e=None):
+        if self._split_job is None:
+            self._split_job = self.after(40, self._place_split)
+
+    def _place_split(self):
+        """Sashes at their share of the window. The top band is never lower than the search form."""
+        self._split_job = None
+        h, w = self.vpane.winfo_height(), self.hpane.winfo_width()
+        if h <= 1:
+            return
+        need = self.form.winfo_reqheight()
+        n = len(self.hpane.panes())
+        # no pane left below: only the path, importance and notes; the results take the rest
+        low = (theme.px(self, self.MIN_BOTTOM) if n
+               else self.lbl.winfo_reqheight() + self.notes.winfo_reqheight() + theme.px(self, 8))
+        self.vpane.paneconfigure(self.top, minsize=need)
+        self.vpane.paneconfigure(self.bottom, minsize=low)
+        y = max(need, min(int(h * self.split["v"]) if n else h, h - low - theme.px(self, 6)))
+        if abs(self.vpane.sash_coord(0)[1] - y) > 2:
+            self.vpane.sash_place(0, 1, y)
+        if n < 2 or w <= 1:
+            return
+        x = max(theme.px(self, 120), min(int(w * self.split["h"]), w - theme.px(self, 400)))
+        if abs(self.hpane.sash_coord(0)[0] - x) > 2:
+            self.hpane.sash_place(0, x, 1)
+
+    def _sash_moved(self, which: str):
+        pane, i, size = ((self.vpane, 1, self.vpane.winfo_height()) if which == "v"
+                         else (self.hpane, 0, self.hpane.winfo_width()))
+        if size > 1 and (which == "v" and self.hpane.panes() or which == "h" and len(self.hpane.panes()) == 2):
+            self.split[which] = min(0.9, max(0.05, pane.sash_coord(0)[i] / size))
+
+    # ------------------------------------- text and preview in windows of their own
+    PANES = (("raw", "Testo estratto"), ("preview", "Anteprima"))
+
+    def _make_raw(self, master, detached: bool = False):
+        self.raw_box = ctk.CTkFrame(master, fg_color="transparent")
+        head = ctk.CTkFrame(self.raw_box, fg_color="transparent")
+        head.pack(fill="x")
+        theme.caption(head, tr("Testo estratto"), self.app.fonts).pack(side="left", padx=(6, 0))
+        detach_button(head, lambda: self.toggle_pane("raw"), detached).pack(side="right")
+        self.raw = ctk.CTkTextbox(self.raw_box, wrap="word", width=100, height=50)
+        self.raw.pack(fill="both", expand=True)
+
+    def _make_preview(self, master, detached: bool = False) -> PreviewPanel:
+        p = PreviewPanel(master, self.app, notes=self.notes, on_detach=lambda: self.toggle_pane("preview"),
+                         detached=detached)
+        p.on_occurrence = self.sync_raw
+        return p
+
+    def _pane(self, which: str):
+        return self.raw_box if which == "raw" else self.preview
+
+    def _dock(self):
+        """Puts the attached panes in the bottom block (text on the left, preview on the right)."""
+        for p in self.hpane.panes():
+            self.hpane.forget(p)
+        for which, minsize in (("raw", 120), ("preview", 400)):
+            if which not in self.windows:
+                self.hpane.add(self._pane(which), minsize=theme.px(self, minsize), stretch="always")
+
+    def toggle_pane(self, which: str):
+        self.attach(which) if which in self.windows else self.detach(which)
+
+    def detach(self, which: str, save: bool = True):
+        if which in self.windows:
+            return
+        state = self.app.cfg.search_panes.get(which) or {}
+        win = self.windows[which] = PaneWindow(self, which, tr(dict(self.PANES)[which]), state)
+        self._move(which, win.body, True)
+        if save:
+            self.remember_panes(now=True)
+
+    def attach(self, which: str):
+        win = self.windows.get(which)
+        if win is None:
+            return
+        self.app.cfg.search_panes[which] = {**win.place(), "open": False}
+        del self.windows[which]
+        self._move(which, self.hpane, False)
+        win.destroy()
+        self.app.save_config()
+
+    def _move(self, which: str, master, detached: bool):
+        """Tk cannot move a widget to another window: the pane is made again there with the same content."""
+        if which == "raw":
+            old, at, cur = self.raw_box, self.raw.yview()[0], self._raw_cur
+            self._make_raw(master, detached)
+            if self._raw_args:
+                self.show_raw(*self._raw_args)
+                self.raw.yview_moveto(at)
+            if cur:
+                self._mark_raw(cur[1])
+            new = self.raw_box
+        else:
+            old = self.preview
+            old.notes.save_note()
+            new = self.preview = self._make_preview(master, detached)
+            new.adopt(old, self.current)
+        old.destroy()
+        if detached:
+            new.pack(fill="both", expand=True)
+        self._dock()
+        self._split_later()
+
+    def remember_panes(self, now: bool = False):
+        """Which panes are detached and where their windows are, in config.json."""
+        panes = self.app.cfg.search_panes
+        before = {k: dict(v) for k, v in panes.items()}
+        for which, win in self.windows.items():
+            if win.winfo_exists():
+                panes[which] = {**win.place(), "open": True}
+        if now or panes != before:
+            self.app.save_config()
+
+    def open_saved_panes(self):
+        """First time the page is shown: the panes that were detached when the program was closed."""
+        if self._panes_opened:
+            return
+        self._panes_opened = True
+        for which, _t in self.PANES:
+            if (self.app.cfg.search_panes.get(which) or {}).get("open"):
+                self.detach(which, save=False)
+
+    def destroy(self):
+        for win in list(self.windows.values()):
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+        self.windows.clear()
+        super().destroy()
+
+    # ---------------------------------- ricostruzione dell'interfaccia (zoom, DPI, lingua)
+    def snapshot(self) -> dict:
+        """Search and results, to put them back in a rebuilt page (no new search). A regex still running is
+        stopped: the results found so far stay."""
+        if self._rx_proc is not None:
+            self._regex_take_rows()
+            self._cancel_regex()
+        self.remember_panes()
+        return {"panes": list(self.windows), "panes_opened": self._panes_opened,
+                "spec": self.spec(), "rows": self._rows, "groups": self.groups, "rx_groups": self._rx_groups,
+                "sort": self._sort, "ext_off": self._ext_off, "current": self.current, "split": self.split,
+                "auto_fuzzy": getattr(self, "_auto_fuzzy", 0)}
+
+    def restore(self, snap: dict):
+        self._panes_opened = snap["panes_opened"]
+        for which in snap["panes"]:
+            self.detach(which, save=False)
+        self.load_spec(snap["spec"])
+        self.split = snap["split"]
+        self._rx_groups, self._auto_fuzzy = snap["rx_groups"], snap["auto_fuzzy"]
+        if snap["auto_fuzzy"]:
+            self.set_notice(tr("Nessun risultato esatto: mostrati quelli con 1 errore di battitura o di OCR"), alert=True)
+        if not snap["rows"]:
+            return
+        self.groups, self._rows, self._sort = snap["groups"], snap["rows"], snap["sort"]
+        self._ext_off = snap["ext_off"]
+        self._build_ext_bar()
+        self.show_results(select_first=False)
+        current = next((i for i in self.tree.get_children() if self.results[i] is snap["current"]), None)
+        if current is not None:
+            self.tree.selection_set(current)
 
     def refresh_folders(self):
         """Cartelle monitorate con spunta (dove cercare); quelle nuove partono selezionate."""
@@ -1671,6 +2041,7 @@ class SearchPage(ctk.CTkFrame):
         return content[start:start + self.RAW_LIMIT]
 
     def show_raw(self, content: str, page_no, first: int | None = None):
+        self._raw_args, self._raw_cur = (content, page_no, first), None
         content = unicodedata.normalize("NFC", content)  # anche per testi estratti prima della correzione
         shown = self._raw_window(content, first)
         self.raw.delete("1.0", "end")
@@ -1694,6 +2065,10 @@ class SearchPage(ctk.CTkFrame):
             self.show_raw(pages[page_no]["content"], page_no)
             label = pages[page_no]["label"] or tr("pagina {n}", n=page_no)
             self.lbl.configure(text=f"{shorten(self.current['original_name'], 60)}  –  {label}")
+        self._mark_raw(k)
+
+    def _mark_raw(self, k: int):
+        self._raw_cur = (self.raw_page, k)
         tb = self.raw._textbox
         tb.tag_remove("cur", "1.0", "end")
         if 0 <= k < len(self.raw_hits):
@@ -1730,6 +2105,10 @@ class SearchPage(ctk.CTkFrame):
             except tk.TclError:
                 pass
             self._notice_job = None
+        if text:
+            self.notice.pack(fill="x", pady=(0, 4), before=self.ext_bar)
+        else:
+            self.notice.pack_forget()      # no empty line above the results
         if not alert or not text:
             self.notice.configure(text=text, fg_color="transparent", text_color=theme.WARN)
             return
@@ -1779,12 +2158,14 @@ class SearchPage(ctk.CTkFrame):
         self._rows = res.rows
         self._sort = None
         self._build_ext_bar(reset=True)
+        self._raw_args = self._raw_cur = None
         self.raw.delete("1.0", "end")    # prima: show_results seleziona il primo risultato e riempie il testo
         self.show_results()
 
     def _cells(self, r: dict) -> tuple:
         page = r["label"] or str(r["page_no"])
-        return (theme.level_mark(r.get("level")), r["original_name"], os.path.dirname(r["path"]), page,
+        return (theme.level_mark(r.get("level")), r["original_name"], self._ext_of(r)[1:].upper(),
+                os.path.dirname(r["path"]), page,
                 f"{r['score']:.1f}", fmt_time(r.get("ctime")))
 
     def _insert_row(self, r: dict, groups: list) -> str:
@@ -1930,8 +2311,9 @@ class SearchPage(ctk.CTkFrame):
         self._rx_groups = [[preview.RawRegex(pattern)]]
         self._sort = None
         self.current = None
+        self._raw_args = self._raw_cur = None
         self.raw.delete("1.0", "end")
-        self.btn_stop.pack(side="left", padx=(8, 0), before=self.notice)
+        self.btn_stop.pack(side="left", padx=(8, 0))
 
         def reader():
             status = None
@@ -3025,11 +3407,13 @@ class App(ctk.CTk):
         self.save_config()
         shellmenu.refresh()                # testo del tasto destro di Esplora file nella nuova lingua
         # ricostruisce l'interfaccia nella nuova lingua, restando sulla stessa scheda
+        snap = self._search_snapshot()
         for w in self.winfo_children():
             if not isinstance(w, tk.Toplevel):
                 w.destroy()
         self.title(tr("DocIndexer - Indicizzatore documenti"))
         self._build()
+        self._search_restore(snap)
         if self.tray:                      # menu dell'icona nella nuova lingua
             self.tray.stop()
             self.tray = daemon_ui.Tray(self)
@@ -3090,6 +3474,30 @@ class App(ctk.CTk):
         self._zoom_job = self.after(350, self.apply_zoom)   # several steps in a row: one rebuild
         return "break"
 
+    def _open_panes(self):
+        if self.current == "search" and self.state() != "withdrawn":
+            self.pages["search"].open_saved_panes()
+
+    def _detached(self) -> list:
+        try:
+            return [w for w in self.pages["search"].windows.values() if w.winfo_exists()]
+        except (AttributeError, KeyError, tk.TclError):
+            return []
+
+    def _search_snapshot(self) -> dict | None:
+        try:
+            return self.pages["search"].snapshot()
+        except (KeyError, AttributeError, ValueError, tk.TclError):
+            return None
+
+    def _search_restore(self, snap: dict | None):
+        if snap is None:
+            return
+        try:
+            self.pages["search"].restore(snap)
+        except (KeyError, tk.TclError):
+            pass
+
     def apply_zoom(self):
         """Apply cfg.ui_zoom to the running window: rescale, then rebuild the pages (like a language
         change) so tables, lists and drawings sized in pixels follow too. The search text is kept."""
@@ -3099,11 +3507,7 @@ class App(ctk.CTk):
             # download running, unsaved settings or a dialog open: rebuilding now would lose them, try later
             self._zoom_job = self.after(2000, self.apply_zoom)
             return
-        query = ""
-        try:
-            query = self.pages["search"].query.get("1.0", "end-1c")
-        except (KeyError, AttributeError, tk.TclError):
-            pass
+        snap = self._search_snapshot()
         zoomed = self.state() == "zoomed"
         for w in self.winfo_children():        # first: rescaling widgets about to be destroyed is slow
             if not isinstance(w, tk.Toplevel):
@@ -3113,11 +3517,7 @@ class App(ctk.CTk):
         self.fonts = theme.Fonts()
         self.h1 = self.fonts.page
         self._build()
-        if query.strip():
-            try:
-                self.pages["search"].query.insert("1.0", query)
-            except (KeyError, AttributeError, tk.TclError):
-                pass
+        self._search_restore(snap)
         if zoomed:
             # a new window scaling resizes the window: maximize it again
             try:
@@ -3173,6 +3573,7 @@ class App(ctk.CTk):
             self.pages[key].refresh()
         elif key == "search":
             self.pages[key].refresh_folders()
+            self.after(300, self._open_panes)
         elif key == "monitor":
             self.refresh_stats()
 
@@ -3547,6 +3948,11 @@ class App(ctk.CTk):
         hide_until_ready(self)
         self.deiconify()
         self.after(30, apply_frameless, self, 60, self.maximize if was_hidden else None)
+        for w in self._detached():
+            if w.state() == "withdrawn":
+                w.show_again()
+        if getattr(self, "current", None) == "search":
+            self.after(400, self._open_panes)
         self.lift()
         self.focus_force()
         self.attributes("-topmost", True)
@@ -3581,6 +3987,7 @@ class App(ctk.CTk):
         if self.hotkey:
             self.hotkey.stop()
         try:
+            self.pages["search"].remember_panes()
             self.pages["search"]._cancel_regex()     # la ricerca regex in corso non resta accesa
         except (AttributeError, KeyError, tk.TclError):
             pass
@@ -3692,6 +4099,9 @@ class App(ctk.CTk):
     def on_close(self):
         """Chiudere la finestra la nasconde: DocIndexer continua a lavorare (icona vicino all'orologio)."""
         if self.tray and self.tray.icon is not None:
+            for w in self._detached():             # they come back with the main window
+                w.page.remember_panes()
+                w.withdraw()
             self.withdraw()
         else:
             self.quit_app()

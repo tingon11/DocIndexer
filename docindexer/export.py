@@ -42,7 +42,9 @@ _COMMON_TAIL = [
     ("Dimensione (KB)", lambda r: round((r.get("size_bytes") or 0) / 1024, 1), 12),
 ]
 COLUMNS = {
-    "results": _COMMON_HEAD + [
+    "results": _COMMON_HEAD[:3] + [
+        ("Tipo", lambda r: os.path.splitext(r.get("original_name") or r.get("path") or "")[1][1:].upper(), 8),
+    ] + _COMMON_HEAD[3:] + [
         ("Pagina", lambda r: r.get("label") or r.get("page_no") or "", 14),
         ("Punteggio", lambda r: round(float(r.get("score") or 0), 2), 10),
     ] + _COMMON_TAIL + [
