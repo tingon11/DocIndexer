@@ -131,11 +131,12 @@ def resources(s, app):
 def search(s, app):
     p = app.pages["search"]
     return [outer(p.cf_list), p.query, T(p, "Cerca", cls=ctk.CTkButton),   # in greco il titolo della pagina è uguale al pulsante
-            [T(p, "Avanzata"), T(p, "Fuzzy (errori):", up=1)],
+            [T(p, "Avanzata"), T(p, "Fuzzy (errori):", up=1), T(p, "Cerca frase esatta")],
             [T(p, "Testo dei documenti"), T(p, "Contenuto dei database")],
             [T(p, "Filtri"), T(p, "Azzera filtri")],
             [T(p, "Salva ricerca..."), T(p, "Esporta risultati...")],
-            p.tree, p.preview]
+            p.tree, p.raw, p.preview, [T(p.notes, "Importanza"), p.notes.note],
+            T(p, "⧉", nth=1, cls=ctk.CTkButton, raw=True)]      # quello dell'anteprima (il primo è del testo estratto)
 
 
 def regex_editor(s, ed):
@@ -293,7 +294,14 @@ def _place(r, size, placed, boxes, gray):
         cands += [(x0 - d, cy), (cx, y0 - d), (x1 + d, cy), (cx, y1 + d),
                   (x0 + 24, y0 - d), (x1 - 24, y0 - d), (x0 + 24, y1 + d), (x1 - 24, y1 + d),
                   (x0 - d, y0 + 16), (x1 + d, y0 + 16)]
-    inner = [(x0 + RADIUS + 8, y0 + RADIUS + 8), (x1 - RADIUS - 8, y0 + RADIUS + 8)]
+    inner = [(x0 + RADIUS + 8, y0 + RADIUS + 8), (x1 - RADIUS - 8, y0 + RADIUS + 8),
+             (x0 + RADIUS + 8, y1 - RADIUS - 8), (x1 - RADIUS - 8, y1 - RADIUS - 8),
+             (x1 - 160, y0 + RADIUS + 8)]          # tra i pulsanti di una barra e quello in fondo a destra
+
+    def around(b):
+        """b contiene r (un pulsante dentro un riquadro anch'esso numerato): il cerchio può starci sopra."""
+        return b[0] <= x0 and b[1] <= y0 and b[2] >= x1 and b[3] >= y1
+
     m = RADIUS + 3
     best, best_score = None, None
     for k, c in enumerate(cands + inner):
@@ -302,7 +310,7 @@ def _place(r, size, placed, boxes, gray):
             continue
         if any((c[0] - p[0]) ** 2 + (c[1] - p[1]) ** 2 < (2 * RADIUS + 8) ** 2 for p in placed):
             continue
-        if any(_overlaps(c, b, pad=2) for b in boxes if b is not r):
+        if any(_overlaps(c, b, pad=2) for b in boxes if b is not r and not around(b)):
             continue
         if not is_inner and _overlaps(c, r, pad=0):
             continue
@@ -331,9 +339,10 @@ def draw(img: Image.Image, boxes) -> Image.Image:
             dr.rounded_rectangle(b, radius=5, outline=OUTLINE, width=5)
             dr.rounded_rectangle(b, radius=5, outline=COLOR, width=2)
     placed = []
-    for n, b in enumerate(boxes, 1):
-        if not b:
-            continue
+    # prima i punti piccoli, che hanno meno posto attorno; i riquadri grandi hanno sempre un angolo libero
+    order = sorted(((n, b) for n, b in enumerate(boxes, 1) if b),
+                   key=lambda t: (t[1][2] - t[1][0]) * (t[1][3] - t[1][1]))
+    for n, b in order:
         c = _place(b, img.size, placed, others, gray)
         placed.append(c)
         inside = b[0] <= c[0] <= b[2] and b[1] <= c[1] <= b[3]

@@ -186,12 +186,15 @@ Der Bereich **Von DocIndexer genutzte Ressourcen** zeigt CPU und RAM, die das Pr
 | **⑤** | **In den Daten suchen** | Text, Metadaten, Archive und Datenbanken, die einbezogen werden. |
 | **⑥** | **Filter** | Datum, Größe und Sprache; **Filter zurücksetzen** entfernt sie. |
 | **⑦** | **Speichern und exportieren** | Speichert die Suche, öffnet die gespeicherten Suchen, exportiert die Ergebnisse. |
-| **⑧** | **Ergebnisse** | Ein Klick zeigt das Dokument in der Vorschau. |
-| **⑨** | **Vorschau** | Seiten, markierte Treffer, Wichtigkeit und Notiz, **Original öffnen**. |
+| **⑧** | **Ergebnisse** | Ein Klick zeigt Text und Vorschau des Dokuments. |
+| **⑨** | **Extrahierter Text** | Der Text der gefundenen Seite mit den hervorgehobenen Wörtern. |
+| **⑩** | **Vorschau** | Die echte Seite, umrahmte Treffer, **Original öffnen**. |
+| **⑪** | **Wichtigkeit und Notiz** | Farbe und Notiz des gewählten Dokuments. |
+| **⑫** | **⧉** | Löst den Bereich in ein eigenes Fenster (auch beim extrahierten Text). |
 
 **Was Sie eingeben.** Schreiben Sie in das große Feld eine Suche pro Zeile; jede Zeile hat ihre eigene Farbe, die Sie in den Ergebnissen und in der Vorschau wiederfinden, und die Zeilen gelten als Alternativen (eine genügt). In einer Zeile müssen alle Wörter vorkommen, auch als Wortanfang; Groß- und Kleinschreibung und Akzente spielen keine Rolle; eine Phrase „in Anführungszeichen“ wird genau so gesucht. Drücken Sie **Suchen** oder Strg+Eingabe.
 
-**Optionen** rechts neben dem Feld:
+**Optionen** unter dem Feld:
 
 - **Erweitert**: Jede Zeile nutzt die volle Syntax: `AND`, `OR`, `NOT`, `"exakte Phrase"`, `Stamm*`, `NEAR(a b, 5)`.
 - **Nur wichtige Dokumente**: nur die Dateien, denen Sie eine Farbe gegeben haben (siehe [Kapitel 9](#9-wichtigkeit-und-notizen)).
@@ -205,9 +208,15 @@ Der Bereich **Von DocIndexer genutzte Ressourcen** zeigt CPU und RAM, die das Pr
 - **In Daten suchen**: Text der Dokumente, Metadaten (ExifTool), Dateien in Archiven, Inhalt der Datenbanken.
 - **Filter**: Zeitraum (**Geändert** oder **Erstellt**, Datum im Format jjjj-mm-tt, auch nur jjjj oder jjjj-mm), Größe in MB, **Sprache des Dokuments** (für jede Datei automatisch erkannt). **Filter zurücksetzen** entfernt alle.
 
-**Die Ergebnisse.** Über der Tabelle gibt es für jeden gefundenen Dateityp (.pdf, .docx...) eine Schaltfläche mit der Zahl der Ergebnisse: Ein Klick blendet diesen Typ aus oder ein, **Alle** und **Keine** ändern alle. Die Spalten sind Wichtigkeit, Name, Ordner, Seite, Relevanz, Erstellungsdatum und ein Auszug mit den farbigen Wörtern; ein Klick auf den Spaltenkopf sortiert. Unter der Tabelle steht der extrahierte Text der gefundenen Seite mit den hervorgehobenen Wörtern.
+**Die Ergebnisse.** Über der Tabelle gibt es für jeden gefundenen Dateityp (.pdf, .docx...) eine Schaltfläche mit der Zahl der Ergebnisse: Ein Klick blendet diesen Typ aus oder ein, **Alle** und **Keine** ändern alle. Die Spalten sind Wichtigkeit, Name, Typ, Ordner, Seite, Relevanz, Erstellungs- und Änderungsdatum und ein Auszug mit den farbigen Wörtern; ein Klick auf den Spaltenkopf sortiert, ein weiterer Klick kehrt die Reihenfolge um. Passen nicht alle Spalten ins Bild, verschiebt die Leiste unten Zeilen und Spaltenköpfe gemeinsam.
 
-**Die Vorschau** rechts zeigt die echte Seite des Dokuments mit umrahmten Treffern: Die Pfeile wechseln die Seite, **−**, **Einpassen** und **+** ändern den Zoom (auch mit dem Mausrad), **◀ Treffer** und **Treffer ▶** springen von Fundstelle zu Fundstelle, **Original öffnen** (oder ein Doppelklick auf das Ergebnis) öffnet die Datei mit ihrem Programm. Bei Office-Dokumenten wird die Vorschau mit Office erstellt und kann einige Sekunden dauern.
+**Der extrahierte Text** unten links ist der Text der gefundenen Seite mit den hervorgehobenen Wörtern; er folgt dem Treffer, der in der Vorschau gezeigt wird.
+
+**Die Vorschau** unten rechts zeigt die echte Seite des Dokuments mit umrahmten Treffern: Die Pfeile wechseln die Seite, **−**, **Einpassen** und **+** ändern den Zoom (das Mausrad verschiebt die Seite), **◀ Treffer** und **Treffer ▶** springen von Fundstelle zu Fundstelle, **Original öffnen** (oder ein Doppelklick auf das Ergebnis) öffnet die Datei mit ihrem Programm. Bei Office-Dokumenten wird die Vorschau mit Office erstellt und kann einige Sekunden dauern.
+
+**Wichtigkeit und Notiz.** Die Zeile unten auf der Seite gibt dem gewählten Dokument eine Farbe und eine Notiz (siehe [Kapitel 9](#9-wichtigkeit-und-notizen)).
+
+**Platz und Fenster.** Ziehen Sie die Trennlinien, um den Ergebnissen, dem Text oder der Vorschau mehr Platz zu geben. Die Schaltfläche ⧉ des extrahierten Textes oder der Vorschau löst diesen Bereich in ein eigenes Fenster, praktisch auf einem zweiten Bildschirm, das weiterhin dem gewählten Ergebnis folgt; um ihn zurückzusetzen, drücken Sie erneut ⧉ oder schließen Sie das Fenster. DocIndexer merkt sich die gelösten Bereiche und ihre Position. Auf kleinen Bildschirmen erscheint die Erklärung von oben, wenn Sie mit der Maus auf **ⓘ** neben **Suchen** zeigen.
 
 **Den Ordner eines Treffers öffnen.** Ein Klick auf die Zelle **Ordner** eines Treffers öffnet den Ordner im Datei-Explorer, mit der Datei bereits markiert. Das gilt auch in den Registerkarten **Dokumente** und **Wichtig**.
 
