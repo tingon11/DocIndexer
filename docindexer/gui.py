@@ -1181,7 +1181,8 @@ class ResultsList(tk.Frame):
     Espone la parte dell'interfaccia di Treeview usata dalla schermata di ricerca."""
 
     COLUMNS = (("Imp.", 66), ("Nome", 200), ("Tipo", 50), ("Cartella", 160), ("Pag.", 56), ("Rilev.", 50),
-               ("Creato", 128), ("Estratto", 0))
+               ("Creato", 128), ("Modificato", 128), ("Estratto", 0))
+    DATES = {"Creato": "ctime", "Modificato": "mtime"}       # sorted on the timestamp, not on the text
     NARROW = {"Nome": 180, "Cartella": 136}      # small screens (logical width): the same columns stay in view
     HEAD_END = 30000     # last tab stop of the header: its line is longer than any row, so it can always scroll
 
@@ -2166,7 +2167,7 @@ class SearchPage(ctk.CTkFrame):
         page = r["label"] or str(r["page_no"])
         return (theme.level_mark(r.get("level")), r["original_name"], self._ext_of(r)[1:].upper(),
                 os.path.dirname(r["path"]), page,
-                f"{r['score']:.1f}", fmt_time(r.get("ctime")))
+                f"{r['score']:.1f}", fmt_time(r.get("ctime")), fmt_time(r.get("mtime")))
 
     def _insert_row(self, r: dict, groups: list) -> str:
         snip = r["snippet"] or make_snippet(r["content"], groups, 160)
@@ -2209,7 +2210,8 @@ class SearchPage(ctk.CTkFrame):
         self._sort = (col, rev)
         full = [x for x in self._rows if str(self._cells(x[0])[col]).strip()]
         empty = [x for x in self._rows if not str(self._cells(x[0])[col]).strip()]
-        full.sort(key=lambda x: _sort_value(self._cells(x[0])[col]), reverse=rev)
+        date = ResultsList.DATES.get(ResultsList.COLUMNS[col][0])
+        full.sort(key=lambda x: x[0][date] if date else _sort_value(self._cells(x[0])[col]), reverse=rev)
         self._rows = full + empty
         self.show_results(keep=self.current)
 
