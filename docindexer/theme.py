@@ -644,12 +644,13 @@ def place_window(window, width: float | None = None, height: float | None = None
         window.update_idletasks()
     except Exception:  # noqa: BLE001
         pass
-    sw = window.winfo_screenwidth() / s
-    sh = window.winfo_screenheight() / s - 48          # taskbar
+    ax, ay, aw, ah = (v / s for v in _work_area(window))       # without the taskbar
+    sw, sh = aw, ah
     w = width if width is not None else window.winfo_reqwidth() / s
     h = height if height is not None else window.winfo_reqheight() / s
     w, h = int(min(w, sw * 0.96)), int(min(h, sh * 0.96))
     if min_size:
+        window._wanted_min = min_size
         window.minsize(int(min(min_size[0], w)), int(min(min_size[1], h)))
     spec = f"{w}x{h}" if size else ""
     if center:
@@ -661,8 +662,110 @@ def place_window(window, width: float | None = None, height: float | None = None
         except Exception:  # noqa: BLE001
             x = y = None
         if x is None:
-            x = max(0, min((sw - w) / 2, sw - w))
-            y = max(0, min((sh - h) * y_frac, sh - h))
-        spec += f"+{max(0, int(x))}+{max(0, int(y))}"
+            x = ax + (sw - w) / 2
+            y = ay + (sh - h) * y_frac
+        x, y = max(ax, min(x, ax + sw - w)), max(ay, min(y, ay + sh - h))
+        spec += f"+{int(x)}+{int(y)}"          # "+-5" (monitor on the left) is valid for Tk and for CTk
     if spec:
         window.geometry(spec)
+    keep_on_screen(window)
+
+
+def _work_area(window) -> tuple[int, int, int, int]:
+    from . import frameless
+
+    return (frameless.work_area(window)
+            or (0, 0, window.winfo_screenwidth(), window.winfo_screenheight() - int(48 * window_scaling(window))))
+
+
+def keep_on_screen(window) -> None:
+    """Keep a window inside the work area whatever resizes it later.
+
+    When the scale changes CustomTkinter multiplies the current size (also of a maximized window) by the
+    new factor and un-maximizes it: the window then ends up larger than the screen. After every scale
+    change the window is maximized again, or fitted; a window that merely grew too large is fitted too.
+    Moving a window partly off screen by hand is left alone.
+    """
+    if getattr(window, "_keep_on_screen", False):
+        return
+    window._keep_on_screen = True
+    st = {"zoomed": False, "scaling": False, "job": None, "tries": 0}
+
+    def is_zoomed() -> bool:
+        return window.state() == "zoomed"
+
+    def settle():
+        st["job"] = None
+        try:
+            if not window.winfo_exists() or window.state() in ("withdrawn", "iconic"):
+                st["scaling"] = False
+                return
+            from . import frameless
+
+            rescaled = st["scaling"]
+            s = window_scaling(window) or 1.0
+            ax, ay, aw, ah = _work_area(window)
+            want = getattr(window, "_wanted_min", None)
+            if want:                                   # a minimum larger than the screen would win over any size
+                window.minsize(int(min(want[0], aw / s)), int(min(want[1], ah / s)))
+            if getattr(window, "_frameless_done", False):
+                frameless.make_frameless(window, border_color=BORDER_STRONG)     # no-op if still in place
+            hook = getattr(window, "on_rescaled", None)
+            if rescaled and hook is not None:
+                hook()
+                window.update_idletasks()
+            if rescaled and st["zoomed"]:
+                window.after(150, rezoom, 4)           # Configure events stay ignored until it is done
+                return
+            st["scaling"] = False
+            if not is_zoomed():
+                w, h = window.winfo_width(), window.winfo_height()
+                x, y = window.winfo_rootx(), window.winfo_rooty()
+                too_big = w > aw + 2 or h > ah + 2
+                outside = x < ax - 2 or y < ay - 2 or x + w > ax + aw + 2 or y + h > ay + ah + 2
+                if any(window.resizable()) and (too_big or (rescaled and outside)):
+                    w, h = min(w, aw), min(h, ah)
+                    x, y = max(ax, min(x, ax + aw - w)), max(ay, min(y, ay + ah - h))
+                    window.geometry(f"{int(w / s)}x{int(h / s)}+{int(x / s)}+{int(y / s)}")
+        except tk.TclError:
+            pass
+
+    def rezoom(tries: int):
+        """Maximize again and check that it stayed so: a late size request can undo it."""
+        try:
+            if not window.winfo_exists() or window.state() in ("withdrawn", "iconic"):
+                st["scaling"] = False
+                return
+            _x, _y, aw, ah = _work_area(window)
+            ok = is_zoomed() and abs(window.winfo_width() - aw) <= 2 and abs(window.winfo_height() - ah) <= 2
+            if ok or tries <= 0:
+                st["scaling"] = False
+                return
+            if is_zoomed():
+                window.state("normal")
+            window.state("zoomed")
+            window.after(500, rezoom, tries - 1)
+        except tk.TclError:
+            pass
+
+    def schedule(ms: int):
+        if st["job"] is not None:
+            window.after_cancel(st["job"])
+        st["job"] = window.after(ms, settle)
+
+    def on_configure(e):
+        if e.widget is not window or st["scaling"]:
+            return
+        st["zoomed"] = is_zoomed()
+        _x, _y, aw, ah = _work_area(window)
+        if not st["zoomed"] and (e.width > aw + 2 or e.height > ah + 2) and st["tries"] < 5:
+            st["tries"] += 1                           # bounded: never fight with the window manager
+            schedule(300)
+
+    def on_scale(_widget, _window):
+        if window.state() not in ("withdrawn", "iconic"):
+            st["scaling"], st["tries"] = True, 0
+            schedule(1400)                             # CTk restores its own min/max size after 1000 ms
+
+    tk.Misc.bind(window, "<Configure>", on_configure, add="+")
+    ctk.ScalingTracker.add_window(on_scale, window)
