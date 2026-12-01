@@ -3605,6 +3605,20 @@ class App(ctk.CTk):
         if self.tray:
             self.tray.update(self._tray_text(s))
 
+    def destroy(self):
+        self._destroyed = True
+        super().destroy()
+
+    def mainloop(self, *args, **kwargs):
+        """CustomTkinter, al primo mainloop, nasconde la finestra, elabora gli eventi in sospeso e poi ne
+        ripristina lo stato: se nel frattempo il programma è stato chiuso (seconda istanza, termini rifiutati,
+        uscita dall'icona) quel ripristino fallisce con «application has been destroyed». Non è un errore."""
+        try:
+            super().mainloop(*args, **kwargs)
+        except tk.TclError:
+            if not getattr(self, "_destroyed", False):
+                raise
+
     def on_close(self):
         """Chiudere la finestra la nasconde: DocIndexer continua a lavorare (icona vicino all'orologio)."""
         if self.tray and self.tray.icon is not None:
@@ -3613,8 +3627,24 @@ class App(ctk.CTk):
             self.quit_app()
 
 
+def run_mainloop(root):
+    """Avvia il ciclo di eventi di una finestra principale. Se la finestra è già stata distrutta durante l'avvio
+    (vedi App.mainloop) il TclError non è un errore; se invece esiste ancora, l'errore è vero e si propaga."""
+    try:
+        root.mainloop()
+    except tk.TclError:
+        try:
+            root.winfo_exists()
+        except tk.TclError:
+            return
+        raise
+
+
 def main():
     folder = shellmenu.folder_from_argv(sys.argv)
     if folder and daemon_ui.send_to_running(daemon_ui.add_message(folder)):
         return       # tasto destro «Aggiungi a DocIndexer»: la cartella va al DocIndexer già aperto
-    App(background="--background" in sys.argv and not folder, add_folder=folder).mainloop()
+    background = "--background" in sys.argv and not folder
+    if not folder and daemon_ui.send_to_running(b"" if background else b"show"):
+        return       # DocIndexer è già aperto: si mostra quello (avvio con Windows: niente), senza creare un'altra finestra
+    run_mainloop(App(background=background, add_folder=folder))
