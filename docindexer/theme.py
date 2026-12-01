@@ -238,6 +238,29 @@ def _deep_update(target: dict, source: dict) -> None:
             target[key] = value
 
 
+def _patch_callback_names() -> None:
+    """tkinter names a Tcl command after the memory address of its function. A timer (after) of a destroyed
+    widget stays pending in Tcl: if the address is reused by a new callback with the same function name
+    (typically "<lambda>"), the old timer runs that unrelated callback, without arguments. CustomTkinter
+    leaves such timers behind at every page rebuild. With names never used twice, a stale timer finds no
+    command and does nothing."""
+    import itertools
+
+    if getattr(tk.Misc, "_docindexer_names", False):
+        return
+    original, counter = tk.Misc._register, itertools.count(1)
+
+    def _register(self, func, subst=None, needcleanup=1):
+        def call(*args):
+            return func(*args)
+
+        call.__name__ = f"{getattr(func, '__name__', type(func).__name__)}_{next(counter)}"
+        return original(self, call, subst, needcleanup)
+
+    tk.Misc._register = tk.Misc.register = _register
+    tk.Misc._docindexer_names = True
+
+
 def _patch_buttons() -> None:
     """customtkinter lascia il colore di fondo quando un pulsante è disattivato: su un pulsante pieno
     (blu, rosso) il testo attenuato non si leggerebbe. Qui un pulsante disattivato prende sempre il fondo
@@ -287,6 +310,7 @@ def apply() -> None:
     ctk.set_default_color_theme("blue")  # base, poi sovrascritta
     _deep_update(ctk.ThemeManager.theme, _THEME)
     _patch_buttons()
+    _patch_callback_names()
     # carattere predefinito dei widget: lo stesso di PCSnex (i widget di DocIndexer spesso non lo indicano)
     # pixels: above Windows' 12 px. Recent CustomTkinter keeps a flat {"family", "size", ...} dict here,
     # older versions one dict per platform: handle both (the flat one was silently skipped before).

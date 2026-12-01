@@ -209,6 +209,29 @@ def attach_tree_tooltip(tree: ttk.Treeview, text_for=None):
     tree.bind("<ButtonPress>", hide, add="+")
 
 
+def attach_tooltip(widget, text: str):
+    """Tooltip with a fixed text on a CTk widget (e.g. the full path of a shortened folder)."""
+    state = {"tip": None}
+
+    def hide(_e=None):
+        if state["tip"] is not None:
+            state["tip"].destroy()
+            state["tip"] = None
+
+    def show(e):
+        hide()
+        tip = state["tip"] = tk.Toplevel(widget)
+        tip.wm_overrideredirect(True)
+        tip.attributes("-topmost", True)
+        tk.Label(tip, text=text, bg=theme.PANEL_3, fg=theme.TEXT, relief="solid", bd=1, padx=6, pady=3,
+                 font=(theme.ui_font(), 10), wraplength=theme.px(widget, 700), justify="left").pack()
+        tip.geometry(f"+{e.x_root + 14}+{e.y_root + 18}")
+
+    widget.bind("<Enter>", show, add="+")
+    widget.bind("<Leave>", hide, add="+")
+    widget.bind("<Button-1>", hide, add="+")
+
+
 def style_treeview():
     """Tabelle ttk con lo stile di PCSnex."""
     theme.style_tables(tk._default_root)
@@ -260,7 +283,7 @@ class OcrModelPicker(ctk.CTkFrame):
         self.var = var or app.ocr_var
         ctk.CTkLabel(self, text=tr("Modello OCR:")).pack(side="left", padx=(0, 8))
         self.by_name = {tr(ocr.AUTO_NAME): ocr.AUTO, **{tr(m.name): k for k, m in ocr.MODELS.items()}}
-        self.menu = ctk.CTkOptionMenu(self, values=list(self.by_name), width=460, dynamic_resizing=False,
+        self.menu = ctk.CTkOptionMenu(self, values=list(self.by_name), width=460,
                                       command=lambda name: self.var.set(self.by_name[name]))
         self.menu.pack(side="left")
         self._trace = self.var.trace_add("write", lambda *_: self.update_label())
@@ -355,15 +378,17 @@ class PreviewPanel(ctk.CTkFrame):
         occ_bar = ctk.CTkFrame(self, fg_color="transparent")
         occ_bar.pack(fill="x", padx=8, pady=(4, 0))
         # packed first: when the panel is narrow the occurrence label shrinks, not this button
-        ctk.CTkButton(occ_bar, text=tr("Apri originale"), command=self.open_original).pack(side="right")
-        self.btn_occ_prev = ctk.CTkButton(occ_bar, text=tr("◀ Occorrenza"), width=110,
+        ctk.CTkButton(occ_bar, text=tr("Apri originale"), width=110, command=self.open_original).pack(side="right")
+        self.btn_occ_prev = ctk.CTkButton(occ_bar, text=tr("◀ Occorrenza"), width=80,
                                           command=lambda: self.step_occ(-1))
         self.btn_occ_prev.pack(side="left")
-        self.lbl_occ = ctk.CTkLabel(occ_bar, text="", width=60)
-        self.lbl_occ.pack(side="left", padx=6)
-        self.btn_occ_next = ctk.CTkButton(occ_bar, text=tr("Occorrenza ▶"), width=110,
+        self.lbl_occ = ctk.CTkLabel(occ_bar, text="", width=20, anchor="w")
+        self._occ_text = ""
+        tk.Misc.bind(occ_bar, "<Configure>", lambda e: self._fit_occ(e.width), add="+")
+        self.btn_occ_next = ctk.CTkButton(occ_bar, text=tr("Occorrenza ▶"), width=80,
                                           command=lambda: self.step_occ(1))
-        self.btn_occ_next.pack(side="left")
+        self.btn_occ_next.pack(side="left", padx=(6, 0))
+        self.lbl_occ.pack(side="left", padx=6)                 # last: it never pushes a button out
         self.notes = AnnotationBar(self, app)
         self.notes.pack(fill="x", padx=8, pady=(6, 0))
         self.occ: list[tuple[int, int, tuple]] = []   # (pagina 0-based, gruppo, riquadro 0..1)
@@ -791,9 +816,23 @@ class PreviewPanel(ctk.CTkFrame):
         round_rect(self.canvas, x + x0 * w - m, y + y0 * h - m, x + x1 * w + m, y + y1 * h + m,
                    theme.px(self.canvas, 8), outline="#e8195a", width=theme.px(self.canvas, 3), fill="", tags="cur")
 
+    def _fit_occ(self, width: int):
+        """Occurrence text in the room left by the buttons: without the page (shown above) or shortened."""
+        s = theme.scaling(self) or 1.0
+        free = width - sum(w.winfo_reqwidth() for w in self.lbl_occ.master.winfo_children() if w is not self.lbl_occ)
+        free = free / s - 30                           # gaps; logical pixels, like the font
+        text, font = self._occ_text, self.lbl_occ.cget("font")
+        if width > 1 and font.measure(text) > free:
+            text = text.split("   (")[0]
+            while len(text) > 3 and font.measure(text) > free:
+                text = text[:-2].rstrip() + "…"
+        if text != self.lbl_occ.cget("text"):
+            self.lbl_occ.configure(text=text)
+
     def _occ_state(self, text=None):
         if text is not None:
-            self.lbl_occ.configure(text=text)
+            self._occ_text = text
+            self._fit_occ(self.lbl_occ.master.winfo_width())
         state = "normal" if len(self.occ) > 1 else "disabled"
         self.btn_occ_prev.configure(state=state)
         self.btn_occ_next.configure(state=state)
@@ -1279,8 +1318,7 @@ class SearchPage(ctk.CTkFrame):
         ctk.CTkButton(btns, text=tr("Tutti"), width=60, height=26, command=lambda: self.check_all(True)).pack(side="left")
         ctk.CTkButton(btns, text=tr("Nessuno"), width=70, height=26, fg_color=theme.NEUTRAL, hover_color=theme.NEUTRAL_HOVER,
                       command=lambda: self.check_all(False)).pack(side="left", padx=6)
-        self.cf_list = ctk.CTkScrollableFrame(cfp, fg_color="transparent")
-        self.cf_list.pack(fill="both", expand=True, padx=2, pady=(0, 8))
+        self.cf_list = ctk.CTkScrollableFrame(cfp, fg_color="transparent", height=50)
         self.cf_vars: dict[str, tk.BooleanVar] = {}
         self.filters: dict = {}
 
@@ -1307,26 +1345,27 @@ class SearchPage(ctk.CTkFrame):
         side = ctk.CTkFrame(row, fg_color="transparent")
         side.pack(side="left", fill="y")
         ctk.CTkButton(side, text=tr("Cerca"), width=110, height=36, command=self.search).pack(pady=(0, 6))
-        ctk.CTkCheckBox(side, text=tr("Avanzata"), variable=self.boolean).pack(anchor="w")
+        side = ctk.CTkFrame(side, fg_color="transparent")          # options: see _flow_options
+        side.pack(anchor="w")
+        self.options = [ctk.CTkCheckBox(side, text=tr("Avanzata"), variable=self.boolean)]
         self.important = tk.BooleanVar(value=False)
-        ctk.CTkCheckBox(side, text=tr("Solo documenti importanti"), variable=self.important).pack(anchor="w",
-                                                                                              pady=(4, 0))
+        self.options.append(ctk.CTkCheckBox(side, text=tr("Solo documenti importanti"), variable=self.important))
         # fonti in cui cercare: testo dei documenti e tabelle dedicate dei moduli aggiuntivi
         self.sources = {"text": tk.BooleanVar(value=True), "meta": tk.BooleanVar(value=False),
                         "archive": tk.BooleanVar(value=True), "db": tk.BooleanVar(value=True)}
         self.regex = tk.BooleanVar(value=False)
         rxrow = ctk.CTkFrame(side, fg_color="transparent")
-        rxrow.pack(anchor="w", pady=(4, 0))
+        self.options.append(rxrow)
         ctk.CTkCheckBox(rxrow, text=tr("Regex"), variable=self.regex).pack(side="left")
         ctk.CTkButton(rxrow, text=tr("Editor regex..."), width=110, height=24, font=app.fonts.small,
                       fg_color=theme.NEUTRAL, hover_color=theme.NEUTRAL_HOVER,
                       command=self.open_regex_editor).pack(side="left", padx=(6, 0))
         self.exact = tk.BooleanVar(value=False)
         self.in_names = tk.BooleanVar(value=False)
-        ctk.CTkCheckBox(side, text=tr("Cerca frase esatta"), variable=self.exact).pack(anchor="w", pady=(4, 0))
-        ctk.CTkCheckBox(side, text=tr("Cerca nel nome del file"), variable=self.in_names).pack(anchor="w", pady=(4, 0))
+        self.options.append(ctk.CTkCheckBox(side, text=tr("Cerca frase esatta"), variable=self.exact))
+        self.options.append(ctk.CTkCheckBox(side, text=tr("Cerca nel nome del file"), variable=self.in_names))
         self.any_order = tk.BooleanVar(value=False)
-        ctk.CTkCheckBox(side, text=tr("Frase in qualsiasi ordine"), variable=self.any_order).pack(anchor="w", pady=(4, 0))
+        self.options.append(ctk.CTkCheckBox(side, text=tr("Frase in qualsiasi ordine"), variable=self.any_order))
         # ---- filtri: periodo (data di modifica o di creazione) e dimensione del file
         flt = ctk.CTkFrame(cfp, fg_color="transparent")
         flt.pack(side="bottom", fill="x", padx=8, pady=(0, 10))
@@ -1361,8 +1400,13 @@ class SearchPage(ctk.CTkFrame):
         ctk.CTkButton(flt, text=tr("Azzera filtri"), height=24, font=app.fonts.small, fg_color=theme.NEUTRAL,
                       hover_color=theme.NEUTRAL_HOVER,
                       command=self.clear_filters).pack(fill="x", pady=(6, 0))
+        # packed after the filters: on short screens the folder list (it scrolls) gives way, not the filters
+        self.cf_list.pack(fill="both", expand=True, padx=2, pady=(0, 8))
         fz = ctk.CTkFrame(side, fg_color="transparent")
-        fz.pack(anchor="w", pady=(4, 0))
+        self.options.append(fz)
+        self._opt_cols = 0
+        self._flow_options()
+        tk.Misc.bind(self, "<Configure>", lambda e: self._flow_options(), add="+")
         ctk.CTkLabel(fz, text=tr("Fuzzy (errori):")).pack(side="left", padx=(0, 6))
         self.fuzzy = tk.StringVar(value="No")
         ctk.CTkSegmentedButton(fz, values=["No", "1", "2", "3", "4"], variable=self.fuzzy).pack(side="left")
@@ -1426,15 +1470,32 @@ class SearchPage(ctk.CTkFrame):
         hpane.add(left, minsize=px(320), width=px(560))
         hpane.add(self.preview, minsize=px(300))
 
+    def _flow_options(self):
+        """Search options in one column, or in two when the window is short (more room for the results)."""
+        h = self.winfo_height() / (theme.scaling(self) or 1.0)
+        cols = 2 if 1 < h < 640 else 1
+        if cols == self._opt_cols:
+            return
+        self._opt_cols = cols
+        rows = (len(self.options) + cols - 1) // cols
+        for i, w in enumerate(self.options):
+            w.grid(row=i % rows, column=i // rows, sticky="w", padx=(0 if i < rows else 14, 0),
+                   pady=(0 if i % rows == 0 else 4, 0))
+
     def refresh_folders(self):
         """Cartelle monitorate con spunta (dove cercare); quelle nuove partono selezionate."""
         old = {d: v.get() for d, v in self.cf_vars.items()}
         for w in self.cf_list.winfo_children():
             w.destroy()
         self.cf_vars.clear()
+        font = ctk.CTkFont()
         for d in self.app.cfg.watch_dirs:
             v = tk.BooleanVar(value=old.get(d, True))
-            ctk.CTkCheckBox(self.cf_list, text=shorten(d, 34), variable=v).pack(anchor="w", pady=3, padx=4)
+            # shortened to the width of the panel (logical pixels, like the font); full path in the tooltip
+            short = next((t for t in (shorten(d, n) for n in range(40, 8, -2)) if font.measure(t) <= 170), shorten(d, 8))
+            cb = ctk.CTkCheckBox(self.cf_list, text=short, variable=v)
+            cb.pack(anchor="w", pady=3, padx=4)
+            attach_tooltip(cb, d)
             self.cf_vars[d] = v
         if not self.app.cfg.watch_dirs:
             ctk.CTkLabel(self.cf_list, text=tr("Nessuna cartella monitorata.\nAggiungila in Impostazioni."),
@@ -2346,9 +2407,18 @@ class ToolsPanel(ctk.CTkFrame):
         self.dl_bar = ctk.CTkProgressBar(self)
         self.dl_bar.set(0)
         self.dl_bar.pack(fill="x", pady=(2, 10))
-        self.log = LogBox(self, height=220)
+        self.log = LogBox(self, height=70)
         self.log.pack(fill="both", expand=True)
+        self._rows_h = 330
+        tk.Misc.bind(self, "<Configure>", self._fit_rows, add="+")
         self.after(200, self.refresh)
+
+    def _fit_rows(self, e):
+        # 270 = description, buttons, progress and a usable log
+        h = int(max(120, min(330, e.height / (theme.scaling(self) or 1.0) - 270)))
+        if h != self._rows_h:
+            self._rows_h = h
+            self.rows_frame.configure(height=h)
 
     def on_download(self, label: str, done: int, total: int):
         mb = 1_048_576
@@ -3035,13 +3105,13 @@ class App(ctk.CTk):
         except (KeyError, AttributeError, tk.TclError):
             pass
         zoomed = self.state() == "zoomed"
+        for w in self.winfo_children():        # first: rescaling widgets about to be destroyed is slow
+            if not isinstance(w, tk.Toplevel):
+                w.destroy()
         theme.set_ui_zoom(self.cfg.ui_zoom)
         style_treeview()
         self.fonts = theme.Fonts()
         self.h1 = self.fonts.page
-        for w in self.winfo_children():
-            if not isinstance(w, tk.Toplevel):
-                w.destroy()
         self._build()
         if query.strip():
             try:

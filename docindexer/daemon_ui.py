@@ -615,13 +615,16 @@ class MonitorPage(ctk.CTkFrame):
         super().__init__(master, fg_color="transparent")
         self.app = app
         f = app.fonts
-        ctk.CTkLabel(self, text=tr("Monitor"), font=app.h1).pack(anchor="w", pady=(0, 4))
-        self.subtitle = ctk.CTkLabel(self, text="", text_color=theme.TEXT_DIM, anchor="w", justify="left",
+        # the page scrolls when the window is too short for all of it (small screens, large zoom)
+        self.page = page = ctk.CTkScrollableFrame(self, fg_color="transparent", corner_radius=0)
+        page.pack(fill="both", expand=True)
+        ctk.CTkLabel(page, text=tr("Monitor"), font=app.h1).pack(anchor="w", pady=(0, 4))
+        self.subtitle = ctk.CTkLabel(page, text="", text_color=theme.TEXT_DIM, anchor="w", justify="left",
                                      wraplength=1100)
         self.subtitle.pack(anchor="w", fill="x", pady=(0, 12))
         theme.autowrap(self.subtitle)
 
-        top = ctk.CTkFrame(self, fg_color="transparent")
+        top = ctk.CTkFrame(page, fg_color="transparent")
         top.pack(fill="x")
         card = ctk.CTkFrame(top, fg_color=theme.PANEL, corner_radius=4, border_width=1, border_color=theme.BORDER)
         card.pack(side="left", padx=(0, 12))
@@ -675,15 +678,41 @@ class MonitorPage(ctk.CTkFrame):
         self.db_size = ctk.CTkLabel(btns, text="", text_color=theme.TEXT_DIM, font=f.small)
         self.db_size.pack(side="right")
 
-        self.res_control = ResourceControl(self, app)
+        self.res_control = ResourceControl(page, app)
         self.res_control.pack(fill="x", pady=(14, 0))
-        self.resources = ResourceCard(self, app)
+        self.resources = ResourceCard(page, app)
         self.resources.pack(fill="x", pady=(8, 0))
-        theme.caption(self, tr("Registro"), f).pack(anchor="w", pady=(14, 4))
-        self.log = ctk.CTkTextbox(self, font=ctk.CTkFont(family=theme.mono_font(), size=13), wrap="none")
+        theme.caption(page, tr("Registro"), f).pack(anchor="w", pady=(14, 4))
+        self.log = ctk.CTkTextbox(page, font=ctk.CTkFont(family=theme.mono_font(), size=13), wrap="none")
         self.log.pack(fill="both", expand=True)
         self.log.configure(state="disabled")
         self._log_len = 0
+        self._log_h = 0
+        self._fit_job = None
+        tk.Misc.bind(self, "<Configure>", self._fit_later, add="+")
+        tk.Misc.bind(page, "<Configure>", self._fit_later, add="+")
+
+    LOG_MIN = 150
+
+    def _fit_later(self, _e=None):
+        if self._fit_job is None:                      # once for a burst of size changes
+            self._fit_job = self.after(60, self._fit_log)
+
+    def _fit_log(self):
+        """The log takes the height left by the rest of the page, never less than LOG_MIN (then it scrolls)."""
+        self._fit_job = None
+        s = theme.scaling(self) or 1.0
+        rest = self.page.winfo_reqheight() - self.log.winfo_reqheight()
+        free = int((self.winfo_height() - rest) / s) - 4
+        h = max(self.LOG_MIN, free)
+        bar = self.page._scrollbar
+        if free >= self.LOG_MIN:
+            bar.grid_remove()
+        else:
+            bar.grid()
+        if abs(h - self._log_h) > 2:
+            self._log_h = h
+            self.log.configure(height=h)
 
     def retry_errors(self):
         if self.app.ensure_db():
