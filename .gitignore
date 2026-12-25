@@ -36,3 +36,6 @@ tools/
 .env
 *.pem
 *.key
+
+# Tests, kept only on the local disk
+/tests/
