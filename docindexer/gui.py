@@ -3509,7 +3509,7 @@ class SettingsPage(ctk.CTkFrame):
                              text_color=theme.TEXT_DIM, wraplength=760, justify="left").grid(
                     row=r, column=0, columnspan=3, sticky="w")
                 r += 1
-                ctk.CTkLabel(form, text=tr("Ctrl e + / Ctrl e − (o Ctrl + rotellina del mouse) cambiano la dimensione al volo, Ctrl+0 torna a 100. Segue anche le Dimensioni testo di Windows (Accessibilità)."),
+                ctk.CTkLabel(form, text=tr("Ctrl e + / Ctrl e − cambiano la dimensione al volo, Ctrl+0 torna a 100. Segue anche le Dimensioni testo di Windows (Accessibilità)."),
                              text_color=theme.TEXT_DIM, wraplength=760, justify="left").grid(
                     row=r, column=0, columnspan=3, sticky="w", pady=(0, 6))
                 r += 1
@@ -3945,7 +3945,7 @@ class App(ctk.CTk):
             self.cfg.ui_zoom = percent
 
     def bind_zoom(self, window):
-        """Ctrl + / Ctrl - / Ctrl+0 and Ctrl + mouse wheel change the interface size, like a browser.
+        """Ctrl + / Ctrl - / Ctrl+0 change the interface size, like a browser.
         Bound on the tag of a window (the main one, or a detached pane), so every widget inside it gets them;
         the size changes on the screen that window is on."""
         keys = (("<Control-plus>", 1), ("<Control-equal>", 1), ("<Control-KP_Add>", 1),
@@ -3956,18 +3956,6 @@ class App(ctk.CTk):
                 window.bind(seq, lambda e, d=step: self.zoom_step(d, window), add="+")
             except tk.TclError:
                 pass                                  # keysym unknown on this keyboard layout
-        window.bind("<Control-MouseWheel>", lambda e=None: self._zoom_wheel(e, window), add="+")
-
-    def _zoom_wheel(self, e, window):
-        if e is None or not e.delta:
-            return None
-        if sys.platform == "win32":
-            import ctypes
-
-            # the key must really be down: touchpad pinches also arrive as Ctrl + wheel
-            if not ctypes.windll.user32.GetAsyncKeyState(0x11) & 0x8000:
-                return None
-        return self.zoom_step(1 if e.delta > 0 else -1, window)
 
     def dpi_changed(self):
         """Windows zoom changed, or the window moved to a screen with another zoom (Windows' or ours): CTk rescales itself,
