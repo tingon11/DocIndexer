@@ -3,9 +3,10 @@
 """Riconoscimento del tipo di documento dal contenuto (magic bytes), non solo dall'estensione."""
 from __future__ import annotations
 
-import codecs
 import zipfile
 from pathlib import Path
+
+from . import textenc
 
 # tipi interni
 PDF, DOCX, DOC, XLSX, XLS, PPTX, PPT, IMAGE, TEXT, ODT, ODS, RTF, UNKNOWN = (
@@ -118,7 +119,7 @@ def detect(path: str | Path) -> tuple[str, str]:
                                                       b"\x63", b"\x83", b"\x8b", b"\xcb", b"\xf5", b"\xfb"):
         return DBF, "application/dbf"
 
-    if _looks_like_text(head):
+    if textenc.looks_like_text(head, whole=len(head) < HEAD_BYTES):
         return _detect_text(path, head)
 
     return UNKNOWN, "application/octet-stream"
@@ -191,55 +192,3 @@ def _detect_text(path: Path, head: bytes) -> tuple[str, str]:
     if ext in (".xml", ".xaml", ".svg", ".kml", ".gpx") or sample.startswith(b"<?xml"):
         return XML, MIME[XML]
     return TEXT, MIME[TEXT]
-
-
-def utf16_without_bom(head: bytes) -> str | None:
-    """Riconosce UTF-16 senza BOM: metà dei byte sono zeri, tutti sulle posizioni pari o dispari."""
-    if len(head) < 4:
-        return None
-    even = head[0::2].count(0) / len(head[0::2])
-    odd = head[1::2].count(0) / len(head[1::2])
-    if odd > 0.4 and even < 0.05:
-        return "utf-16-le"
-    if even > 0.4 and odd < 0.05:
-        return "utf-16-be"
-    return None
-
-
-def _looks_like_text(head: bytes) -> bool:
-    if not head:
-        return False
-    if head.startswith((b"\xff\xfe", b"\xfe\xff")) or utf16_without_bom(head):
-        return True
-    if b"\x00" in head:
-        return False
-    try:
-        # la lettura può tagliare a metà l'ultima lettera (in UTF-8 una cirillica occupa 2 byte): non è un errore
-        codecs.getincrementaldecoder("utf-8")().decode(head, final=len(head) < HEAD_BYTES)
-        return True
-    except UnicodeDecodeError:
-        pass
-    if looks_cp1251(head):
-        return True
-    try:
-        head.decode("cp1252")
-        return True
-    except UnicodeDecodeError:
-        return False
-
-
-def looks_cp1251(data: bytes) -> bool:
-    """Testo cirillico in Windows-1251 (da provare solo se non è UTF-8): le lettere sono tutte sopra 0xC0 e
-    stanno una accanto all'altra, mentre in Windows-1252 le accentate sono isolate tra lettere ASCII."""
-    letters = near = control = 0
-    prev = False
-    for i, b in enumerate(data):
-        high = b >= 0xC0
-        if high:
-            letters += 1
-            if prev or (i + 1 < len(data) and data[i + 1] >= 0xC0):
-                near += 1
-        elif b < 0x20 and b not in (0x09, 0x0A, 0x0C, 0x0D):
-            control += 1
-        prev = high
-    return letters >= 4 and near / letters > 0.8 and control <= len(data) // 100

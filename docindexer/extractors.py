@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import detect as dt
-from . import exiftool, ocr, sevenzip
+from . import exiftool, ocr, sevenzip, textenc
 from .config import AppConfig
 from .i18n import tr
 
@@ -81,24 +81,9 @@ def _quad_h(q) -> float:
     return math.dist(q[1], q[2])
 
 
-def _decode(data: bytes) -> str:
-    """Testo da byte: UTF-16 (con o senza BOM), UTF-8, Windows-1251 (cirillico), Windows-1252."""
-    encodings = ["utf-16"] if data[:2] in (b"\xff\xfe", b"\xfe\xff") else []
-    guessed = dt.utf16_without_bom(data[:4096])
-    if guessed and not encodings:
-        encodings = [guessed]
-    for enc in encodings + ["utf-8-sig"]:
-        try:
-            return data.decode(enc)
-        except UnicodeError:
-            continue
-    if dt.looks_cp1251(data[:256 * 1024]):
-        return data.decode("cp1251", "replace")
-    try:
-        return data.decode("cp1252")
-    except UnicodeError:
-        pass
-    return data.decode("latin-1")
+def _decode(data: bytes, hint: str | None = None) -> str:
+    """Testo da byte: la codifica si riconosce dal contenuto (vedi textenc)."""
+    return textenc.decode(data, hint)
 
 
 def _html_to_text(html: str) -> str:
@@ -142,8 +127,12 @@ def _xml_text(data: bytes, attributes: bool = True) -> str:
 
     try:
         root = ET.fromstring(data)
-    except ET.ParseError:
-        return re.sub(r"<[^>]+>", " ", _decode(data))
+    except (ET.ParseError, ValueError, LookupError):     # rotto, o in una codifica che il lettore XML non conosce
+        text = _decode(data, textenc.declared(data))
+        try:
+            root = ET.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", text))
+        except (ET.ParseError, ValueError):
+            return re.sub(r"<[^>]+>", " ", text)
     parts = []
     for el in root.iter():
         if attributes:
@@ -171,7 +160,10 @@ def _mail_text(msg) -> str:
             try:
                 txt = part.get_content()
             except Exception:  # noqa: BLE001
-                txt = (part.get_payload(decode=True) or b"").decode("utf-8", "replace")
+                txt = None
+            if txt is None or "\ufffd" in txt:      # codifica mancante, sconosciuta o sbagliata
+                raw = part.get_payload(decode=True) or b""
+                txt = _decode(raw, part.get_content_charset() or textenc.declared(raw))
             body.append(_html_to_text(txt) if ctype == "text/html" else txt)
     att = ("\n" + tr("Allegati") + ": " + ", ".join(names)) if names else ""
     return "\n".join(head) + "\n\n" + "\n".join(body) + att
@@ -446,6 +438,12 @@ class Extractor:
         from dbfread import DBF
 
         table = DBF(str(path), ignore_missing_memofile=True, char_decode_errors="replace", load=False)
+        if not table.header.language_driver:         # il file non dice in che codifica è: si guarda il contenuto
+            with open(path, "rb") as fh:
+                fh.seek(table.header.headerlen)
+                data = re.sub(rb"[\x00-\x1f]", b" ", fh.read(textenc.SAMPLE))
+            if not data.isascii():
+                table.encoding = textenc.guess(data, whole=False)
         lines = [" | ".join(table.field_names)]
         size = 0
         for rec in table:
@@ -644,7 +642,7 @@ class Extractor:
 
         with olefile.OleFileIO(str(path)) as ole:
             data = ole.openstream("WordDocument").read()
-        runs_u16 = re.findall(r"(?:[\x20-\x7e -ɏ\r\n\t]){4,}", data.decode("utf-16le", "ignore"))
+        runs_u16 = re.findall(r"(?:[\x20-\x7e -ɏͰ-ԯ\r\n\t]){4,}", data.decode("utf-16le", "ignore"))
         runs_8 = re.findall(r"[\x20-\x7e\xa0-\xff\r\n\t]{4,}", data.decode("cp1252", "ignore"))
         best = max(("\n".join(runs_u16), "\n".join(runs_8)), key=len)
         return best.replace("\r", "\n")
@@ -820,8 +818,15 @@ class Extractor:
         try:
             return [Page(1, self._via_word_com(path), "text")]
         except Exception:
-            raw = path.read_bytes().decode("cp1252", "ignore")
-            raw = re.sub(r"\\'([0-9a-fA-F]{2})", lambda m: bytes.fromhex(m.group(1)).decode("cp1252"), raw)
+            data = path.read_bytes()
+            page = re.search(rb"\\ansicpg(\d+)", data)
+            data = re.sub(rb"(\\u-?\d+ ?)\\'[0-9a-fA-F]{2}", rb"\1?", data)
+            data = re.sub(rb"\\'([89a-fA-F][0-9a-fA-F])", lambda m: bytes.fromhex(m.group(1).decode()), data)
+            raw = _decode(data, f"cp{page.group(1).decode()}" if page else None)
+            raw = re.sub(r"\\'([0-7][0-9a-fA-F])", lambda m: chr(int(m.group(1), 16)), raw)
+            # \uN = carattere Unicode, seguito dal suo sostituto per i programmi vecchi
+            raw = re.sub(r"\\u(-?\d+) ?\??", lambda m: chr(int(m.group(1)) & 0xFFFF), raw)
+            raw = raw.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
             raw = re.sub(r"\\par[d]?", "\n", raw)
             raw = re.sub(r"\{\\\*[^{}]*\}|\\[a-zA-Z]+-?\d* ?|[{}]", "", raw)
             return [Page(1, raw, "text")]
@@ -847,22 +852,8 @@ class Extractor:
         return self._text_pages(path)
 
     def _text_pages(self, path: Path):
-        import codecs
-
         with open(path, "rb") as fh:
-            head = fh.read(256 * 1024)
-            if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
-                enc = "utf-16"
-            elif dt.utf16_without_bom(head[:4096]):
-                enc = dt.utf16_without_bom(head[:4096])
-            else:
-                try:
-                    codecs.getincrementaldecoder("utf-8-sig")().decode(head)
-                    enc = "utf-8-sig"
-                except UnicodeError:
-                    enc = "cp1251" if dt.looks_cp1251(head) else "cp1252"
-            dec = codecs.getincrementaldecoder(enc)(errors="replace")
-            fh.seek(0)
+            dec = textenc.StreamDecoder()
             rest, n = "", 0
             while True:
                 chunk = fh.read(self.STREAM_PAGE)
@@ -885,7 +876,8 @@ class Extractor:
     # ------------------------------------------------- web, dati, posta
     @staticmethod
     def _html(path: Path) -> list[Page]:
-        return [Page(1, _html_to_text(_decode(path.read_bytes())), "text")]
+        data = path.read_bytes()
+        return [Page(1, _html_to_text(_decode(data, textenc.declared(data))), "text")]
 
     @staticmethod
     def _xml(path: Path) -> list[Page]:
@@ -935,7 +927,7 @@ class Extractor:
                     f"Date: {m.date or ''}", f"Subject: {m.subject or ''}"]
             body = m.body or ""
             if not body.strip() and getattr(m, "htmlBody", None):
-                body = _html_to_text(_decode(m.htmlBody))
+                body = _html_to_text(_decode(m.htmlBody, textenc.declared(m.htmlBody)))
             names = [getattr(a, "longFilename", None) or getattr(a, "shortFilename", None) or ""
                      for a in m.attachments]
             att = ("\n" + tr("Allegati") + ": " + ", ".join(n for n in names if n)) if any(names) else ""
@@ -950,7 +942,8 @@ class Extractor:
         with zipfile.ZipFile(path) as zf:
             names = sorted(n for n in zf.namelist() if n.lower().endswith((".xhtml", ".html", ".htm")))
             for i, n in enumerate(names, start=1):
-                text = _html_to_text(_decode(zf.read(n)))
+                data = zf.read(n)
+                text = _html_to_text(_decode(data, textenc.declared(data)))
                 if text.strip():
                     out.append(Page(len(out) + 1, text, "text", label=Path(n).stem))
         return out

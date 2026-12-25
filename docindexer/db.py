@@ -499,15 +499,25 @@ class Database:
                              " AND big != 2 AND size_bytes <= ?", off_types + [max_bytes]).rowcount
 
     # ------------------------------------------------ tipo da riconoscere di nuovo
-    DETECT_VERSION = "2"      # da aumentare quando cambia il riconoscimento dei testi in detect.py
+    DETECT_VERSION = "3"      # da aumentare quando cambia il riconoscimento dei testi in detect.py o textenc.py
 
     def retype_todo(self) -> list[dict]:
         """File che una versione precedente di detect.py non ha riconosciuto: "unknown", oppure con
-        un'estensione di testo ma indicizzati solo per i metadati."""
+        un'estensione di testo ma indicizzati solo per i metadati. Con recheck = 1 i testi già indicizzati, di
+        cui va ricontrollata solo la codifica: quelli letti dopo il primo avvio con questa versione sono già a
+        posto, così se il controllo si interrompe (o manca un disco) non si rileggono due volte."""
         row = self.conn.execute("SELECT value FROM meta WHERE key='detect_v'").fetchone()
         if row and row[0] == self.DETECT_VERSION:
             return []
-        return [dict(r) for r in self.conn.execute(
+        key = "detect_from_" + self.DETECT_VERSION
+        with self.transaction() as c:
+            c.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?, datetime('now','localtime'))", (key,))
+        texts = [dict(r) for r in self.conn.execute(
+            "SELECT f.sha256, f.size_bytes, f.big, MIN(p.path) AS path, 1 AS recheck FROM files f"
+            " JOIN paths p ON p.sha256 = f.sha256 WHERE f.status = 'done'"
+            " AND f.doc_type IN ('text','html','json','graph')"
+            " AND COALESCE(f.extracted_at, '') <= (SELECT value FROM meta WHERE key=?) GROUP BY f.sha256", (key,))]
+        return texts + [dict(r) for r in self.conn.execute(
             "SELECT f.sha256, f.size_bytes, f.big, MIN(p.path) AS path FROM files f JOIN paths p ON p.sha256 = f.sha256"
             " WHERE (f.status = 'skipped' AND f.doc_type = 'unknown') OR (f.status = 'done' AND f.doc_type = 'meta'"
             " AND p.ext IN ('.txt','.csv','.tsv','.log','.md','.ini','.cfg','.conf','.json','.xml','.htm','.html',"
@@ -521,6 +531,11 @@ class Database:
             else:
                 c.execute("UPDATE files SET doc_type=?, mime=?, status='pending', error=NULL WHERE sha256=?",
                           (doc_type, mime, sha256))
+
+    def requeue_done(self, sha256: str) -> None:
+        """Testo già indicizzato da estrarre di nuovo."""
+        with self.transaction() as c:
+            c.execute("UPDATE files SET status='pending', error=NULL WHERE sha256=? AND status='done'", (sha256,))
 
     def retype_done(self) -> None:
         with self.transaction() as c:
