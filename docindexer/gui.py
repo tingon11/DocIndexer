@@ -3696,6 +3696,12 @@ class SettingsPage(ctk.CTkFrame):
         ctk.CTkLabel(box, text=tr("Il ripristino sostituisce database e impostazioni attuali e riavvia DocIndexer. "
                                   "Il database attuale resta accanto con l'estensione .before-restore."),
                      text_color=theme.TEXT_DIM, wraplength=760, justify="left").pack(anchor="w", pady=(12, 0))
+        theme.caption(box, tr("Spazio del database"), self.app.fonts).pack(anchor="w", pady=(24, 6))
+        ctk.CTkLabel(box, text=tr("Quando si toglie una cartella, DocIndexer cancella i suoi dati e restituisce lo "
+                                  "spazio al disco da solo, in background. Il pulsante lo fa subito, anche con "
+                                  "l'indicizzazione in pausa."),
+                     text_color=theme.TEXT_DIM, wraplength=760, justify="left").pack(anchor="w", pady=(0, 12))
+        ctk.CTkButton(box, text=tr("Compatta database"), width=180, command=self.app.compact_db).pack(anchor="w")
 
     def test_ocr(self):
         """Prova il modello scelto su una scritta disegnata al volo."""
@@ -4277,6 +4283,12 @@ class App(ctk.CTk):
             "SELECT (SELECT COUNT(*) FROM paths), (SELECT MAX(id) FROM document_contents),"
             " (SELECT COUNT(*) FROM files WHERE status='done')").fetchone()), ready,
             error=lambda _exc: None, skip_busy=True)
+
+    def compact_db(self):
+        """The indexer does it, a slice at a time: the Monitor shows it working and its log says when it is done."""
+        if self.indexer:
+            self.indexer.compact()
+            self.status.configure(text=tr("Pulizia del database"))
 
     # ----------------------------------------------------------------- backup
     def do_backup(self):

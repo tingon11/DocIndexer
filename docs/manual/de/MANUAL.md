@@ -420,6 +420,8 @@ Sie sucht schon beim Tippen. Wählen Sie mit den Pfeiltasten ein Ergebnis; **Ein
 
 **Sicherung**: **Sicherung erstellen...** speichert die Datenbank (Index, Notizen, Wichtigkeitsfarben), die Einstellungen, die Regex-Muster und die gespeicherten Suchen in einer .zip-Datei, auch während die Indexierung läuft. **Aus Sicherung wiederherstellen...** ersetzt sie und startet DocIndexer neu; die vorherige Datenbank bleibt mit der Endung `.before-restore` daneben liegen.
 
+**Speicherplatz der Datenbank**: Wenn Sie einen Ordner entfernen, löscht DocIndexer seine Daten und gibt den Speicherplatz von selbst im Hintergrund frei. **Datenbank komprimieren** erledigt das sofort, auch bei pausierter Indizierung; das Protokoll im Monitor zeigt, wann es fertig ist.
+
 ![Sicherung](15-settings-backup.png)
 
 | # | Element | Funktion |

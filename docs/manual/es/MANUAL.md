@@ -420,6 +420,8 @@ Los cambios valen solo después de **Guardar**. **Descartar cambios** vuelve a l
 
 **Copia de seguridad**: **Crear copia de seguridad...** guarda en un archivo .zip la base de datos (índice, notas, colores de importancia), los ajustes, los patrones regex y las búsquedas guardadas, incluso mientras la indexación trabaja. **Restaurar desde copia...** los sustituye y reinicia DocIndexer; la base de datos anterior queda al lado con la extensión `.before-restore`.
 
+**Espacio de la base de datos**: al quitar una carpeta, DocIndexer borra sus datos y devuelve el espacio al disco por sí solo, en segundo plano. **Compactar base de datos** lo hace enseguida, incluso con la indexación en pausa; el registro del Monitor indica cuándo ha terminado.
+
 ![Copia de seguridad](15-settings-backup.png)
 
 | # | Elemento | Para qué sirve |

@@ -420,6 +420,8 @@ Zmiany obowiązują dopiero po naciśnięciu **Zapisz**. **Odrzuć zmiany** przy
 
 **Kopia zapasowa**: **Utwórz kopię zapasową...** zapisuje do pliku .zip bazę danych (indeks, notatki, kolory ważności), ustawienia, wzorce regex i zapisane wyszukiwania, także w trakcie indeksowania. **Przywróć z kopii zapasowej...** zastępuje je i uruchamia ponownie DocIndexer; poprzednia baza danych pozostaje obok z rozszerzeniem `.before-restore`.
 
+**Miejsce zajmowane przez bazę danych**: po usunięciu folderu DocIndexer sam, w tle, kasuje jego dane i zwraca miejsce na dysk. **Kompaktuj bazę danych** robi to od razu, także przy wstrzymanym indeksowaniu; dziennik Monitora pokazuje, kiedy skończył.
+
 ![Kopia zapasowa](15-settings-backup.png)
 
 | # | Element | Do czego służy |

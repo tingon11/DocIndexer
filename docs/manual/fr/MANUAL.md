@@ -420,6 +420,8 @@ Les modifications ne s'appliquent qu'après **Enregistrer**. **Annuler les modif
 
 **Sauvegarde** : **Créer une sauvegarde...** enregistre dans un fichier .zip la base de données (index, notes, couleurs d'importance), les paramètres, les modèles regex et les recherches enregistrées, même pendant l'indexation. **Restaurer depuis une sauvegarde...** les remplace et redémarre DocIndexer ; la base précédente reste à côté avec l'extension `.before-restore`.
 
+**Espace de la base de données** : quand vous retirez un dossier, DocIndexer supprime ses données et rend l'espace au disque tout seul, en arrière-plan. **Compacter la base** le fait tout de suite, même si l'indexation est en pause ; le journal du Moniteur indique quand c'est terminé.
+
 ![Sauvegarde](15-settings-backup.png)
 
 | # | Élément | Rôle |

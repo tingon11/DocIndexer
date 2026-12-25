@@ -8,7 +8,8 @@ Ciclo di lavoro (un solo thread, così l'impatto sul PC resta basso e prevedibil
      (stesso nome, dimensione e data) aggiornano solo il percorso
   2. hash: SHA-256 dei file in coda; se il contenuto è già noto (copia o spostamento) non si rianalizza
   3. estrazione del testo (con OCR per scansioni e foto) dei contenuti nuovi
-  4. pulizia: contenuti senza più nessun percorso, compattazione del db nei momenti di inattività
+  4. pulizia: contenuti senza più nessun percorso e spazio restituito al disco, poco per volta e subito dopo
+     la scansione (non a fine lavoro: una cartella nuova si sommerebbe a quella tolta)
 
 Il monitoraggio in tempo reale (watchdog) aggiunge, aggiorna, sposta e cancella i file appena cambiano;
 un controllo completo periodico (rescan_hours) recupera ciò che il watcher può perdere (es. dischi
@@ -398,6 +399,11 @@ class Indexer:
         self._file_name, self._file_t0, self._file_noted = "", 0.0, True
         self._rescan = True
         self._last_maint = 0.0
+        self._orphans: list[str] | None = None    # contents to delete from the database (None = to be read)
+        self._purged = 0
+        self._check_index = True                  # look for words of deleted files left in the index
+        self._shrink_from = 0                     # database size when the space started to be given back
+        self._compact = False                     # asked with the button: also while paused
         self._langs: list[str] | None = None      # contenuti di cui ricalcolare la lingua (None = da leggere)
         self._retypes: list[dict] | None = None   # file di cui riconoscere di nuovo il tipo (None = da leggere)
         self._retype_missing = False
@@ -432,6 +438,13 @@ class Indexer:
     def rescan(self) -> None:
         """Controllo completo delle cartelle (anche dopo aver cambiato cartelle o estensioni)."""
         self._rescan = True
+        self.wake.set()
+
+    def compact(self) -> None:
+        """"Compact database" button: cleans up and gives the free space back now, even while paused."""
+        self._orphans = None
+        self._check_index = True
+        self._compact = True
         self.wake.set()
 
     def apply_resources(self) -> None:
@@ -474,6 +487,11 @@ class Indexer:
             try:
                 self._lang_some()
                 self._retype_some()
+                if self._compact and self._clean_some(idle=True):
+                    continue
+                if self._compact:
+                    self._compact = False
+                    self.log(tr("Database compattato: {mb} MB.", mb=f"{self.db.db_size() / 1048576:.1f}"))
                 if self.cfg.paused:
                     self.status.phase = "paused"
                     self.wake.wait(2.0)
@@ -484,8 +502,11 @@ class Indexer:
                         # nessuna cartella monitorata: la scansione toglie dall'indice i file delle cartelle rimosse
                         self._rescan = False
                         self._scan()
-                        if self.db.purge_orphans():
-                            self.log(tr("Rimossi dall'indice i contenuti dei file cancellati."))
+                    if self._extract_some():      # files that were being read when the folders were removed
+                        continue
+                    if self._clean_some(idle=True):
+                        continue
+                    self._orphans = None
                     self.status.phase = "idle"
                     self.status.current = ""
                     self.wake.wait(5.0)
@@ -497,6 +518,7 @@ class Indexer:
                     self._rescan = False
                     self._scan()
                     continue
+                cleaning = self._clean_some()       # a slice at a time, along with the other work
                 if self._hash_some():
                     continue
                 if self._extract_some():
@@ -504,8 +526,9 @@ class Indexer:
                 if self._meta_some():
                     continue
                 # niente da fare: pulizia e attesa di eventi
-                if self.db.purge_orphans():
-                    self.log(tr("Rimossi dall'indice i contenuti dei file cancellati."))
+                if cleaning or self._clean_some(idle=True):
+                    continue
+                self._orphans = None
                 if time.time() - self._last_maint > 3600 and idle_seconds() > 60:
                     self.db.maintenance()
                     self._last_maint = time.time()
@@ -519,6 +542,45 @@ class Indexer:
                 self.log(tr("ERRORE: {exc}", exc=exc))
                 traceback.print_exc()
                 self.stop_event.wait(10)
+
+    # ----------------------------------------------------------- pulizia
+    def _clean_some(self, idle: bool = False) -> bool:
+        """One short slice of cleaning: first the contents without files, then the index is rebuilt if much of it
+        is made of deleted words, then the free space goes back to the disk. While indexing, only when the free
+        space is a lot: a little is reused by the new files.
+        True = there is more to do."""
+        if self._orphans is None:
+            self._orphans, self._purged = self.db.orphans(), 0
+            if self._orphans or self._check_index:
+                self.db.plan_rebuild(self._orphans)
+                self._check_index = False
+        if self._orphans:
+            self.status.phase = "cleaning"
+            self._purged += self.db.purge_some(self._orphans)
+            if not self._orphans and self._purged:
+                self.log(tr("Rimossi dall'indice i contenuti dei file cancellati."))
+            self.throttle.pace()
+            return True
+        if self.db.rebuild_some():
+            self.status.phase = "cleaning"
+            self.throttle.pace()
+            return True
+        free = self.db.free_bytes()
+        if not self._shrink_from:
+            size = self.db.db_size()
+            if free < (1 << 20 if idle else max(64 << 20, size // 10)):
+                if idle:
+                    self.db.trim_wal()
+                return False
+            self._shrink_from = size
+        self.status.phase = "cleaning"
+        more = self.db.shrink_some(stop=self.stop_event)
+        self.throttle.pace()
+        if not more:
+            freed, self._shrink_from = self._shrink_from - self.db.db_size(), 0
+            if freed >= 1 << 20:
+                self.log(tr("Spazio restituito al disco: {mb} MB.", mb=f"{freed / 1048576:.1f}"))
+        return more
 
     # ---------------------------------------------------------- scansione
     def _scan(self) -> None:
@@ -563,6 +625,7 @@ class Indexer:
                 and (any(_under(p, r) for r in reachable)                         # sparito da una cartella
                      or not any(_under(p, r) for r in self.cfg.watch_dirs))]      # cartella tolta
         removed = self.db.remove_paths(gone)
+        self._orphans = None
         self.status.last_scan = time.time()
         self.log(tr("Scansione: {found} file da indicizzare, {new} nuovi o modificati, {gone} non più presenti.",
                     found=self.status.found, new=added, gone=removed))

@@ -420,6 +420,8 @@ Le modifiche valgono solo dopo **Salva**. **Annulla modifiche** torna alle impos
 
 **Backup**: **Crea backup...** salva in un file .zip il database (indice, note, colori di importanza), le impostazioni, i pattern regex e le ricerche salvate, anche mentre l'indicizzazione lavora. **Ripristina da backup...** li sostituisce e riavvia DocIndexer; il database precedente resta accanto con l'estensione `.before-restore`.
 
+**Spazio del database**: quando togli una cartella, DocIndexer cancella i suoi dati e restituisce lo spazio al disco da solo, in background. **Compatta database** lo fa subito, anche con l'indicizzazione in pausa; il registro del Monitor dice quando ha finito.
+
 ![Backup](15-settings-backup.png)
 
 | # | Elemento | A cosa serve |

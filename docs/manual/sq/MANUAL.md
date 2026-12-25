@@ -420,6 +420,8 @@ Ndryshimet vlejnë vetëm pas **Ruaj**. **Anulo ndryshimet** kthehet te cilësim
 
 **Kopje rezervë**: **Krijo kopje rezervë...** ruan në një skedar .zip bazën e të dhënave (indeksi, shënimet, ngjyrat e rëndësisë), cilësimet, modelet regex dhe kërkimet e ruajtura, edhe ndërsa indeksimi punon. **Rikthe nga kopja rezervë...** i zëvendëson dhe rinis DocIndexer; baza e mëparshme mbetet pranë me prapashtesën `.before-restore`.
 
+**Hapësira e bazës së të dhënave**: kur hiqni një dosje, DocIndexer fshin të dhënat e saj dhe ia kthen hapësirën diskut vetë, në sfond. **Ngjesh bazën e të dhënave** e bën menjëherë, edhe kur indeksimi është në pauzë; regjistri i Monitorit tregon kur ka mbaruar.
+
 ![Kopje rezervë](15-settings-backup.png)
 
 | # | Elementi | Çfarë bën |

@@ -420,6 +420,8 @@ Changes apply only after **Save**. **Discard changes** goes back to the saved se
 
 **Backup**: **Create backup...** saves to a .zip file the database (index, notes, importance colours), the settings, the regex patterns and the saved searches, even while indexing is running. **Restore from backup...** replaces them and restarts DocIndexer; the previous database stays alongside with the `.before-restore` extension.
 
+**Database space**: when you remove a folder, DocIndexer deletes its data and gives the space back to the disk by itself, in the background. **Compact database** does it now, even while indexing is paused; the Monitor log says when it is done.
+
 ![Backup](15-settings-backup.png)
 
 | # | Element | What it does |
