@@ -205,8 +205,9 @@ def preview_source(cfg: AppConfig, stored: Path, doc_type: str, sha256: str, tag
     return "text", stored
 
 
-def convert_to_pdf(src: Path, doc_type: str, out: Path) -> Path:
-    """Converte un documento Office in PDF con l'applicazione Office installata."""
+def convert_to_pdf(src: Path, doc_type: str, out: Path, wanted=lambda: True) -> Path:
+    """Converte un documento Office in PDF con l'applicazione Office installata.
+    wanted: asked again when Office is free; documents passed over meanwhile are not converted."""
     if out.is_file():
         return out
     import pythoncom
@@ -216,6 +217,8 @@ def convert_to_pdf(src: Path, doc_type: str, out: Path) -> Path:
     tmp = out.with_name(out.stem + ".tmp.pdf")
     src_s, tmp_s = str(src.resolve()), str(tmp.resolve())
     with _office_lock:
+        if out.is_file() or not wanted():
+            return out
         pythoncom.CoInitialize()
         try:
             if doc_type in WORD_TYPES:
