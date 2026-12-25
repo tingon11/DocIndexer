@@ -861,9 +861,9 @@ class Database:
         return imp + " AND (" + " OR ".join(parts) + ")", fargs + args
 
     def search_names(self, line_patterns: list[list], folders: list[str] | None, limit: int = 300,
-                     important: bool = False, filters: dict | None = None, on_row=None) -> list[dict]:
+                     important: bool = False, filters: dict | None = None) -> list[dict]:
         """File il cui nome contiene tutte le parole di almeno una riga. Una riga per file, con la sua
-        prima pagina (per l'anteprima). on_row(riga): chiamata appena trovato ogni file."""
+        prima pagina (per l'anteprima)."""
         where, args = self._folder_filter(folders, important, filters)
         out = []
         for d in self.conn.execute(f"SELECT {_DOC_FIELDS} FROM {_DOC_JOIN} WHERE 1=1{where} ORDER BY p.id DESC",
@@ -879,8 +879,6 @@ class Database:
             row.update(page_no=first["page_no"] if first else 1, label=first["label"] if first else None,
                        method="nome file", content=unpack(first["content"]) if first else "",
                        snippet=d["original_name"], score=0.0)
-            if on_row:
-                on_row(row)
             out.append(row)
             if len(out) >= limit:
                 break
@@ -889,44 +887,15 @@ class Database:
     VOCAB_KEEP = 300_000        # vocabolari fino a qui restano in memoria finché l'indice non cambia
     VOCAB_CHUNK = 20_000
 
-    @staticmethod
-    def _vocab_ranges(near) -> list[tuple[str, str | None]]:
-        """The whole vocabulary as ranges [from, to), those of the words starting like the ones in `near` first:
-        three letters in common, then two, then one, then everything else."""
-        def after(p: str) -> str:
-            n = ord(p[-1]) + 1
-            return p[:-1] + chr(0xE000 if 0xD800 <= n < 0xE000 else n)
-
-        prefixes = list(dict.fromkeys(w[:n] for n in (3, 2, 1) for w in near if len(w) >= n))
-        cuts = sorted({"", *prefixes, *map(after, prefixes)})
-        ranges = list(zip(cuts, [*cuts[1:], None]))
-
-        def rank(lo: str) -> int:
-            return next((i for i, p in enumerate(prefixes) if lo.startswith(p)), len(prefixes))
-
-        return sorted(ranges, key=lambda r: (rank(r[0]), r[0]))
-
-    def _vocab_chunks(self, near) -> Iterator[list[str]]:
-        for lo, hi in self._vocab_ranges(near):
-            sql, args = "SELECT term FROM contents_vocab WHERE term >= ?", [lo]
-            if hi is not None:
-                sql += " AND term < ?"
-                args.append(hi)
-            cur = self.conn.execute(sql, args)
-            while chunk := [r[0] for r in cur.fetchmany(self.VOCAB_CHUNK)]:
-                yield chunk
-
-    def vocabulary(self, stop: threading.Event | None = None, near=()) -> Iterator[list[str]]:
+    def vocabulary(self, stop: threading.Event | None = None) -> Iterator[list[str]]:
         """Tutte le parole indicizzate (normalizzate), a blocchi, per trovare le varianti della ricerca fuzzy.
         Con elenchi da milioni di righe sono milioni di parole: non si tengono tutte in memoria. Fuori dal
-        thread della finestra si lascia respiro all'interfaccia tra un blocco e l'altro.
-        near: searched words; the part of the vocabulary that starts like them is read first, because most of
-        their variants are there and a huge vocabulary takes minutes."""
+        thread della finestra si lascia respiro all'interfaccia tra un blocco e l'altro."""
         key = tuple(self.conn.execute("SELECT COUNT(*), MAX(id) FROM document_contents").fetchone())
         cached = getattr(self, "_vocab", None)
         words = cached[1] if cached and cached[0] == key else None
         background = threading.current_thread() is not threading.main_thread()
-        chunks = self._vocab_chunks(near) if words is None else None
+        cur = self.conn.execute("SELECT term FROM contents_vocab") if words is None else None
         keep: list[str] | None = []
         pos = 0
         while stop is None or not stop.is_set():
@@ -934,7 +903,7 @@ class Database:
                 chunk = words[pos:pos + self.VOCAB_CHUNK]
                 pos += self.VOCAB_CHUNK
             else:
-                chunk = next(chunks, None)
+                chunk = [r[0] for r in cur.fetchmany(self.VOCAB_CHUNK)]
             if not chunk:
                 if words is None and keep is not None:
                     self._vocab = (key, keep)
@@ -947,47 +916,35 @@ class Database:
 
     def search_fts(self, match: str, folders: list[str] | None = None, limit: int = 500,
                    important: bool = False, filters: dict | None = None,
-                   sources=("text",), on_row=None, known: dict | None = None) -> list[dict]:
+                   sources=("text",), on_row=None) -> list[dict]:
         """Esegue una query FTS5 già pronta (vedi query.build) nelle fonti scelte: testo dei documenti,
         metadati, contenuto degli archivi, contenuto dei database. Un risultato per pagina/voce e per file.
-        on_row(riga): chiamata appena letto ogni risultato, dal più pertinente (es. per mostrarlo subito e per
-        togliere i testi enormi dalla memoria).
-        known: results already read by a previous search; the same dicts are used again (with the new score),
-        without on_row, and the new ones are added to it."""
+        on_row(riga): chiamata appena letto ogni risultato (es. per togliere i testi enormi dalla memoria)."""
         if not match:
             return []
         where, args = self._folder_filter(folders, important, filters)
-        known = {} if known is None else known
-        # first only the ranking of every source, which is quick; then the texts, best result first
-        hits: list[tuple[float, str, int]] = []
+        out = []
         for src in sources:
-            fts = SOURCES[src][1]
-            hits += [(r[1], src, r[0]) for r in self.conn.execute(
-                f"SELECT rowid, bm25({fts}) FROM {fts} WHERE {fts} MATCH ? ORDER BY bm25({fts}) LIMIT ?",
-                (match, limit * 4))]
-        hits.sort(key=lambda h: h[0])
-        sql = {src: f"""
-                SELECT {_DOC_FIELDS}, {_SOURCE_COLUMNS[src]}, '{src}' AS source, NULL AS snippet
-                FROM {SOURCES[src][0]} c
+            table, fts = SOURCES[src]
+            sql = f"""
+                SELECT {_DOC_FIELDS}, {_SOURCE_COLUMNS[src]}, '{src}' AS source,
+                       NULL AS snippet, -hits.score AS score
+                FROM (SELECT rowid, bm25({fts}) AS score FROM {fts}
+                      WHERE {fts} MATCH ? ORDER BY bm25({fts}) LIMIT ?) AS hits
+                JOIN {table} c ON c.id = hits.rowid
                 JOIN paths p ON p.sha256 = c.sha256
                 JOIN files f ON f.sha256 = c.sha256
-                WHERE c.id = ?{where}""" for src in sources}
-        out: list[dict] = []
-        for score, src, rowid in hits:
-            for r in self.conn.execute(sql[src], [rowid] + args):
-                key = (src, rowid, r["id"])
-                row = known.get(key)
-                if row is None:
-                    row = dict(r, content=unpack(r["content"]), score=-score)
-                    if on_row:
-                        on_row(row)
-                    known[key] = row
-                else:
-                    row["score"] = -score
+                WHERE 1=1{where}
+                ORDER BY hits.score
+                LIMIT ?
+            """
+            for r in self.conn.execute(sql, [match, limit * 4] + args + [limit]):
+                row = dict(r, content=unpack(r["content"]))
+                if on_row:
+                    on_row(row)
                 out.append(row)
-                if len(out) >= limit:
-                    return out
-        return out
+        out.sort(key=lambda d: -d["score"])
+        return out[:limit]
 
     def iter_regex(self, pattern: str, folders: list[str] | None = None, limit: int = 500,
                    stop: threading.Event | None = None, important: bool = False,

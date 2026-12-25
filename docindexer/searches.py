@@ -92,12 +92,9 @@ def iter_regex(db, spec: dict, folders_all: list[str], limit: int = 500):
 
 
 def run(db, spec: dict, folders_all: list[str], limit: int = 500, stop: threading.Event | None = None,
-        auto_fuzzy: bool = False, on_retry=None, on_row=None, on_found=None) -> Result:
+        auto_fuzzy: bool = False, on_retry=None, on_row=None) -> Result:
     """Esegue una ricerca. auto_fuzzy: se non trova nulla riprova tollerando 1 errore (battitura o OCR);
-    on_retry() viene chiamata prima di riprovare, on_row(riga, termini) appena letto ogni risultato.
-    on_found(row, terms): each result as soon as it is ready to be shown (the same dicts as in the Result, that
-    has the final order). A fuzzy search gives them while it still reads the vocabulary: with more variants the
-    order changes, and beyond `limit` some may not be in the Result."""
+    on_retry() viene chiamata prima di riprovare, on_row(riga, termini) appena letto ogni risultato."""
     from . import preview
     from . import query as query_mod
 
@@ -115,36 +112,25 @@ def run(db, spec: dict, folders_all: list[str], limit: int = 500, stop: threadin
                                sources=sources)
         return Result([(r, [r.get("matches") or []]) for r in rows], [])
 
-    def each(groups, prepare=True):
+    def each(groups):
         def call(row):
             if stop is not None and stop.is_set():
                 raise InterruptedError
-            if on_row and prepare:
+            if on_row:
                 on_row(row, groups)
-            if on_found:
-                on_found(row, groups)
         return call
 
     def once(fuzzy: int) -> Result:
-        known: dict = {}
-
-        def texts(plan):
-            return db.search_fts(plan.fts, folders, limit=limit, important=imp, filters=filters, sources=sources,
-                                 on_row=each(plan.groups), known=known)
-
-        def partial(plan):
-            if len(known) < limit and not (stop is not None and stop.is_set()):
-                texts(plan)
-
-        near = {w for line in q.splitlines() for _k, ws in query_mod.parse_line(line) for w in ws}
         plan = query_mod.build(q, advanced=spec["advanced"], exact=spec["exact"], any_order=spec["any_order"],
-                               fuzzy=fuzzy, vocabulary=lambda: db.vocabulary(stop, near),
-                               whole_line_phrase=spec["exact"], on_partial=partial if on_found else None)
+                               fuzzy=fuzzy, vocabulary=lambda: db.vocabulary(stop), whole_line_phrase=spec["exact"])
         if stop is not None and stop.is_set():
             return Result([], plan.groups)
-        names = db.search_names([preview.term_patterns(g) for g in plan.groups], folders, important=imp,
-                                filters=filters, on_row=each(plan.groups, False)) if spec["in_names"] else []
-        return Result([(r, plan.groups) for r in names + texts(plan)], plan.groups)
+        rows = db.search_fts(plan.fts, folders, limit=limit, important=imp, filters=filters, sources=sources,
+                             on_row=each(plan.groups))
+        if spec["in_names"]:
+            rows = db.search_names([preview.term_patterns(g) for g in plan.groups], folders,
+                                   important=imp, filters=filters) + rows
+        return Result([(r, plan.groups) for r in rows], plan.groups)
 
     res = once(int(spec["fuzzy"] or 0))
     if not res.rows and auto_fuzzy and not spec["fuzzy"] and not spec["advanced"]:
@@ -160,15 +146,11 @@ def run(db, spec: dict, folders_all: list[str], limit: int = 500, stop: threadin
 class Background:
     """Ricerca in un thread, così la finestra non si blocca mai: senza risultati esatti si scorre tutto il
     vocabolario dell'indice, che con elenchi da GB richiede tempo. on_done(job) arriva nel thread della finestra
-    tramite `post`; con job.error l'errore, con job.stopped True se la ricerca è stata fermata.
-    job.rows: [(row, terms)] found so far, in the order they are found; it only grows, so the window can read it
-    at any time. The final list, in its order, is job.result."""
+    tramite `post`; con job.error l'errore, con job.stopped True se la ricerca è stata fermata."""
 
     def __init__(self, db, spec: dict, folders_all: list[str], post, on_done, limit: int = 500, on_row=None):
         self.result = Result([], [])
-        self.rows: list[tuple[dict, list]] = []
         self.error: Exception | None = None
-        self.done = False             # set by the window, when it has been told that the search ended
         self.retrying = False         # nessun risultato esatto: sta cercando con 1 errore
         self.t0 = time.monotonic()
         self._stop = threading.Event()
@@ -197,8 +179,7 @@ class Background:
                 self._conn = db.conn
             if not self.stopped:
                 self.result = run(db, spec, folders, limit=limit, stop=self._stop, auto_fuzzy=True,
-                                  on_retry=self._retry, on_row=on_row,
-                                  on_found=lambda row, groups: self.rows.append((row, groups)))
+                                  on_retry=self._retry, on_row=on_row)
         except Exception as exc:  # noqa: BLE001
             self.error = None if self.stopped else exc
         finally:
