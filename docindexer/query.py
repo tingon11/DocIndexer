@@ -21,7 +21,7 @@ from __future__ import annotations
 import itertools
 import re
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, Iterable
 
 from .textnorm import fold
 
@@ -61,7 +61,7 @@ def _phrase_regex(seqs: list[list[str]], whole_last: bool) -> re.Pattern:
 
 
 def build(query: str, *, advanced: bool = False, exact: bool = False, any_order: bool = False,
-          fuzzy: int = 0, vocabulary: Callable[[], list[str]] | None = None,
+          fuzzy: int = 0, vocabulary: Callable[[], Iterable[list[str]]] | None = None,
           whole_line_phrase: bool = False) -> QueryPlan:
     """whole_line_phrase ("Cerca frase esatta"): ogni riga è una frase unica di parole intere,
     anche senza virgolette."""
@@ -70,17 +70,15 @@ def build(query: str, *, advanced: bool = False, exact: bool = False, any_order:
     plan = QueryPlan(fts="")
     star = "" if exact else "*"
     variants_cache: dict[str, list[str]] = {}
-    vocab: list[str] | None = None
+    if fuzzy and not advanced:
+        # tutte le parole insieme: il vocabolario (anche milioni di parole) si scorre una volta sola
+        words = {w for line in query.splitlines() for _k, ws in parse_line(line) for w in ws}
+        if words:
+            found = fuzzy_matches(words, vocabulary() if vocabulary else [], fuzzy)
+            variants_cache = {w: found[w] or [w] for w in words}
 
     def variants(w: str) -> list[str]:
-        nonlocal vocab
-        if not fuzzy:
-            return [w]
-        if w not in variants_cache:
-            if vocab is None:
-                vocab = vocabulary() if vocabulary else []
-            variants_cache[w] = fuzzy_matches(w, vocab, fuzzy) or [w]
-        return variants_cache[w]
+        return variants_cache.get(w) or [w]
 
     lines_fts = []
     for line in query.splitlines():
@@ -128,7 +126,6 @@ def build(query: str, *, advanced: bool = False, exact: bool = False, any_order:
 _OCR_SEQ = (("rn", "m"), ("vv", "w"), ("cl", "d"), ("ii", "u"), ("ri", "n"))
 _OCR_CHARS = str.maketrans({"0": "o", "1": "l", "i": "l", "j": "l", "7": "l", "f": "t", "5": "s", "8": "b",
                             "3": "e", "4": "a", "9": "g", "q": "g"})
-_ocr_cache: dict[int, tuple[object, list[str]]] = {}
 
 
 def ocr_form(word: str) -> str:
@@ -137,34 +134,32 @@ def ocr_form(word: str) -> str:
     return word.translate(_OCR_CHARS)
 
 
-def _ocr_vocab(vocab: list[str]) -> list[str]:
-    """Forme OCR del vocabolario, calcolate una volta per vocabolario."""
-    cached = _ocr_cache.get(id(vocab))
-    if cached is None or cached[0] is not vocab:
-        _ocr_cache.clear()
-        cached = (vocab, [ocr_form(t) for t in vocab])
-        _ocr_cache[id(vocab)] = cached
-    return cached[1]
-
-
-def fuzzy_matches(word: str, vocab: list[str], max_dist: int, ocr: bool = True) -> list[str]:
-    """Parole del vocabolario a distanza di Levenshtein <= max_dist (la più vicina per prima).
-    ocr=True: anche le parole che, ridotte alla forma comune degli scambi OCR, distano al massimo
-    max_dist - 1 (una lettera letta male non conta come errore)."""
+def fuzzy_matches(words: Iterable[str], chunks: Iterable[list[str]], max_dist: int,
+                  ocr: bool = True) -> dict[str, list[str]]:
+    """Per ogni parola, le parole del vocabolario (letto a blocchi) a distanza di Levenshtein <= max_dist, la
+    più vicina per prima. ocr=True: anche le parole che, ridotte alla forma comune degli scambi OCR, distano al
+    massimo max_dist - 1 (una lettera letta male non conta come errore)."""
     from rapidfuzz import process
     from rapidfuzz.distance import Levenshtein
 
     # parole molto corte: una tolleranza alta trova di tutto, la si limita
-    max_dist = min(max_dist, max(1, len(word) // 2))
-    cands = [t for t in vocab if abs(len(t) - len(word)) <= max_dist + 1]
-    found = {t: d for t, d, _i in process.extract(word, cands, scorer=Levenshtein.distance,
-                                                   score_cutoff=max_dist, limit=MAX_VARIANTS)}
-    if ocr and len(word) >= 4:
-        forms = _ocr_vocab(vocab)
-        target = ocr_form(word)
-        idx = [i for i, f in enumerate(forms) if abs(len(f) - len(target)) <= max_dist]
-        for _f, d, k in process.extract(target, [forms[i] for i in idx], scorer=Levenshtein.distance,
-                                        score_cutoff=max_dist - 1, limit=MAX_VARIANTS):
-            t = vocab[idx[k]]
-            found[t] = min(found.get(t, 99), d + 0.5)
-    return [t for t, _d in sorted(found.items(), key=lambda x: (x[1], x[0]))][:MAX_VARIANTS]
+    todo = [(w, min(max_dist, max(1, len(w) // 2)), ocr_form(w) if ocr and len(w) >= 4 else None) for w in words]
+    best: dict[str, dict[str, float]] = {w: {} for w, _d, _t in todo}
+    for chunk in chunks:
+        for w, dist, target in todo:
+            found = best[w]
+            before = len(found)
+            cands = [t for t in chunk if abs(len(t) - len(w)) <= dist]
+            for t, d, _i in process.extract(w, cands, scorer=Levenshtein.distance, score_cutoff=dist,
+                                            limit=MAX_VARIANTS):
+                found[t] = min(found.get(t, 99), d)
+            if target:
+                # la forma OCR accorcia la parola al massimo della metà: le altre non serve nemmeno ridurle
+                terms = [t for t in chunk if len(target) - dist <= len(t) <= 2 * (len(target) + dist)]
+                for _f, d, k in process.extract(target, [ocr_form(t) for t in terms], scorer=Levenshtein.distance,
+                                                score_cutoff=dist - 1, limit=MAX_VARIANTS):
+                    found[terms[k]] = min(found.get(terms[k], 99), d + 0.5)
+            if len(found) > MAX_VARIANTS and len(found) != before:
+                best[w] = dict(sorted(found.items(), key=lambda x: (x[1], x[0]))[:MAX_VARIANTS])
+    return {w: [t for t, _d in sorted(f.items(), key=lambda x: (x[1], x[0]))][:MAX_VARIANTS]
+            for w, f in best.items()}

@@ -45,6 +45,7 @@ ACCENT_DIM = "#4a63b5"
 ACCENT_BG = "#141c33"
 SELECT_BG = "#1d2847"
 OK = "#34d399"
+MARK_BG, MARK_TEXT = "#ffffff", "#000000"     # messaggi della ricerca: nero su bianco, in ogni tema
 WARN = "#fbbf24"
 ERR = "#f87171"
 

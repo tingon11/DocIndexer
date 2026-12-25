@@ -82,16 +82,22 @@ def _quad_h(q) -> float:
 
 
 def _decode(data: bytes) -> str:
-    """Testo da byte: UTF-16 (con o senza BOM), UTF-8, Windows-1252."""
+    """Testo da byte: UTF-16 (con o senza BOM), UTF-8, Windows-1251 (cirillico), Windows-1252."""
     encodings = ["utf-16"] if data[:2] in (b"\xff\xfe", b"\xfe\xff") else []
     guessed = dt.utf16_without_bom(data[:4096])
     if guessed and not encodings:
         encodings = [guessed]
-    for enc in encodings + ["utf-8-sig", "cp1252"]:
+    for enc in encodings + ["utf-8-sig"]:
         try:
             return data.decode(enc)
         except UnicodeError:
             continue
+    if dt.looks_cp1251(data[:256 * 1024]):
+        return data.decode("cp1251", "replace")
+    try:
+        return data.decode("cp1252")
+    except UnicodeError:
+        pass
     return data.decode("latin-1")
 
 
@@ -854,7 +860,7 @@ class Extractor:
                     codecs.getincrementaldecoder("utf-8-sig")().decode(head)
                     enc = "utf-8-sig"
                 except UnicodeError:
-                    enc = "cp1252"
+                    enc = "cp1251" if dt.looks_cp1251(head) else "cp1252"
             dec = codecs.getincrementaldecoder(enc)(errors="replace")
             fh.seek(0)
             rest, n = "", 0

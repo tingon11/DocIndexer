@@ -716,8 +716,7 @@ class MonitorPage(ctk.CTkFrame):
 
     def retry_errors(self):
         if self.app.ensure_db():
-            self.app.db.reset_errors()
-            self.app.indexer.wake.set()
+            self.app.work.write(lambda db: db.reset_errors(), lambda _res: self.app.wake_indexer())
 
     def refresh(self, s: dict | None = None):
         ix = self.app.indexer
@@ -757,7 +756,7 @@ class MonitorPage(ctk.CTkFrame):
                 self.log.see("end")
                 self.log.configure(state="disabled")
         self.btn_pause.configure(text=tr("Riprendi") if self.app.cfg.paused else tr("Metti in pausa"))
-        size = self.app.db.db_size() if self.app.db else 0
+        size = s.get("db_size", 0)
         self.db_size.configure(text=tr("Database: {mb} MB", mb=f"{size / 1048576:.1f}"))
         self.resources.refresh()
         self.res_control.sync()

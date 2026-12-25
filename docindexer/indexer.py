@@ -399,6 +399,8 @@ class Indexer:
         self._rescan = True
         self._last_maint = 0.0
         self._langs: list[str] | None = None      # contenuti di cui ricalcolare la lingua (None = da leggere)
+        self._retypes: list[dict] | None = None   # file di cui riconoscere di nuovo il tipo (None = da leggere)
+        self._retype_missing = False
 
     # ------------------------------------------------------------ controllo
     def start(self) -> None:
@@ -471,6 +473,7 @@ class Indexer:
         while not self.stop_event.is_set():
             try:
                 self._lang_some()
+                self._retype_some()
                 if self.cfg.paused:
                     self.status.phase = "paused"
                     self.wake.wait(2.0)
@@ -585,7 +588,8 @@ class Indexer:
             try:
                 if st.st_size > max_bytes:
                     sha = self._sha256(path)
-                    self.db.set_path_hash(r["id"], sha, st.st_size, dt.UNKNOWN, "",
+                    doc_type, _ = dt.detect(path)       # il tipo vero; mime vuoto = saltato per la dimensione
+                    self.db.set_path_hash(r["id"], sha, st.st_size, doc_type, "",
                                           skip_reason=tr("File troppo grande (oltre {mb} MB)", mb=self.cfg.max_file_mb))
                     continue
                 sha = self._sha256(path)
@@ -624,7 +628,7 @@ class Indexer:
         if size <= self.cfg.max_file_mb * 1024 * 1024 or r.get("big") == 3:
             return False                    # big = 3: file grande approvato a mano nella sezione "File grandi"
         reason = tr("File troppo grande (oltre {mb} MB)", mb=self.cfg.max_file_mb)
-        self.db.mark_skipped(r["sha256"], reason)
+        self.db.mark_too_big(r["sha256"], reason)
         self.log(f"[-] {os.path.basename(r['path'])}: {reason}")
         return True
 
@@ -794,8 +798,41 @@ class Indexer:
         types = [t for t in (dt.ARCHIVE, dt.SQLITE, dt.DBF, dt.ACCESS) if self.extractor.module_on(t)]
         if self.extractor.exif_on():
             types.append(dt.UNKNOWN)        # file senza testo: ora se ne leggono i metadati
-        if self.db.requeue_skipped(types, self.cfg.max_file_mb * 1024 * 1024):
+        max_bytes = self.cfg.max_file_mb * 1024 * 1024
+        off = [t for t in (dt.ARCHIVE, dt.SQLITE, dt.DBF, dt.ACCESS) if not self.extractor.module_on(t)]
+        if not self.extractor.exif_on():
+            off.append(dt.UNKNOWN)
+        n = self.db.requeue_skipped(types, max_bytes) + self.db.requeue_resized(max_bytes, off)
+        if n:
             self.wake.set()
+
+    def _retype_some(self, n: int = 20) -> None:
+        """Una volta sola dopo un aggiornamento di detect.py: riguarda i file che non erano stati riconosciuti.
+        Si leggono solo i primi byte. Se un disco è scollegato si riprova al prossimo avvio."""
+        if self._retypes is None:
+            self._retypes = self.db.retype_todo()
+            self._retype_missing = False
+            if not self._retypes:
+                self.db.retype_done()
+                return
+        elif not self._retypes:
+            return
+        batch, self._retypes = self._retypes[:n], self._retypes[n:]
+        for r in batch:
+            try:
+                doc_type, mime = dt.detect(r["path"])
+            except OSError:
+                self._retype_missing = True
+                continue
+            if doc_type == dt.UNKNOWN:
+                continue
+            too_big = r["size_bytes"] > self.cfg.max_file_mb * 1024 * 1024 or r["big"] == 2
+            if too_big or self.extractor.module_on(doc_type):
+                self.db.retype(r["sha256"], doc_type, mime, too_big)
+        if not self._retypes:
+            if not self._retype_missing:
+                self.db.retype_done()
+            self.modules_changed()
 
     # ------------------------------------------------- eventi in tempo reale
     def _drain_events(self) -> None:

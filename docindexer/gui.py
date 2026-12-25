@@ -28,9 +28,9 @@ from . import dialogs as messagebox   # avvisi e domande nel tema, senza barra d
 from .dialogs import apply_frameless, hide_until_ready, window_buttons
 from .indexer import Indexer
 from .regexlib import RegexEditor, validate as regex_error
-from . import backup, dupes_ui, export, hotkey, manual, quick, regexworker, saved_ui, searches
+from . import backup, dbwork, dupes_ui, export, hotkey, manual, quick, regexworker, saved_ui, searches
 from . import lang as lang_mod
-from . import terms, welcome
+from . import terms, textstream, welcome
 
 class Worker:
     """Esegue un job in background e passa log/progresso alla GUI tramite coda."""
@@ -95,17 +95,28 @@ def sort_tree(tree: ttk.Treeview, col: str | None = None) -> None:
         tree._sort = (col, not tree._sort[1]) if tree._sort and tree._sort[0] == col else (col, False)
     if not tree._sort:
         return
+    if col is not None and getattr(tree, "_resort", None):
+        tree._resort()                # elenco ancora in riempimento: lo riordina la sua pagina
+        return
     col, rev = tree._sort
     if col == "level" and getattr(tree, "_level_col", False):   # importanza come immagine nella colonna #0
         items = [(str(getattr(tree, "_levels", {}).get(i, 0) or ""), i) for i in tree.get_children("")]
     else:
         items = [(tree.set(i, col), i) for i in tree.get_children("")]
+    tree.set_children("", *sorted_items(items, rev))      # tutte insieme: spostarle una a una è lentissimo
+    sort_arrows(tree)
+
+
+def sorted_items(items: list[tuple], rev: bool) -> list:
+    """(valore, elemento) -> elementi in ordine; le celle vuote sempre in fondo."""
     empty = [i for v, i in items if not str(v).strip()]
     full = sorted(((v, i) for v, i in items if str(v).strip()), key=lambda x: _sort_value(x[0]), reverse=rev)
-    for n, (_v, i) in enumerate(full):
-        tree.move(i, "", n)
-    for n, i in enumerate(empty, start=len(full)):      # le celle vuote sempre in fondo
-        tree.move(i, "", n)
+    return [i for _v, i in full] + empty
+
+
+def sort_arrows(tree: ttk.Treeview) -> None:
+    """Freccia nell'intestazione della colonna ordinata."""
+    col, rev = tree._sort
     for key, title in tree._titles.items():
         arrow = (" ▼" if rev else " ▲") if key == col else ""
         tree.heading("#0" if key == "level" and tree._level_col else key, text=tr(title) + arrow)
@@ -392,28 +403,91 @@ class OcrModelPicker(ctk.CTkFrame):
 # ======================================================================
 def make_snippet(text: str, groups: list[list], width: int = 220) -> str:
     text = unicodedata.normalize("NFC", text)
-    hits = sorted(h for terms in groups for h in preview.find_hits(text, terms))
-    if not hits:
+    first = first_hit(text, groups)
+    if first is None:
         return text[:width]
-    start = max(0, hits[0][0] - width // 3)
+    start = max(0, first - width // 3)
     return ("…" if start else "") + text[start:start + width] + "…"
+
+
+def text_blocks(text: str, size: int = 100_000):
+    """(posizione, pezzo) del testo, tagliato tra una parola e l'altra: una regex su un testo lunghissimo tiene
+    fermo tutto il programma, finestra compresa, finché non ha finito; a pezzi no."""
+    pos = 0
+    while pos < len(text):
+        end = pos + size
+        if end < len(text):
+            cut = max(text.rfind("\n", pos, end), text.rfind(" ", pos, end))
+            end = cut + 1 if cut > pos else end
+        yield pos, text[pos:end]
+        pos = end
+
+
+def first_hit(text: str, groups: list[list]) -> int | None:
+    """Posizione della prima occorrenza: ci si ferma al primo pezzo di testo che ne contiene una."""
+    pats = [p for terms in groups for p in preview.term_patterns(terms)]
+    if not pats:
+        return None
+    for pos, block in text_blocks(text):
+        spans = preview.find_spans(block, pats)
+        if spans:
+            return pos + min(a for a, _b in spans)
+    return None
+
+
+SHOW_LIMIT = 300_000     # caratteri mostrati nel riquadro del testo (fogli e CSV enormi: milioni)
+
+
+def text_window(content: str, groups: list[list], first: int | None = None, limit: int = SHOW_LIMIT) -> str:
+    """Testo lunghissimo (es. un CSV o un foglio da 50.000 righe): se ne mostra una parte, a partire dalla prima
+    occorrenza. Tutto intero terrebbe ferma la finestra per molti secondi (colorare e disegnare)."""
+    if len(content) <= limit:
+        return content
+    if first is None:
+        first = first_hit(content, groups) or 0
+    start = max(0, min(first, len(content) - 1) - 2000)
+    nl = content.rfind("\n", 0, start)
+    if nl >= 0 and start - nl < 5000:
+        start = nl + 1              # si parte dall'inizio di una riga
+    return content[start:start + limit]
+
+
+def _prepare_row(r: dict, groups: list) -> None:
+    """Lavoro sul testo di un risultato, fatto nel thread della ricerca: nella finestra la terrebbe ferma.
+    I testi enormi non restano in memoria (500 risultati da 1 MB): si rileggono quando servono (row_text)."""
+    text = r["content"]
+    r["row_snippet"] = make_snippet(text, groups, 160)
+    if r["source"] == "text" and len(text) > SHOW_LIMIT:
+        r["first"] = first_hit(text, groups)
+        r["long_snippet"] = make_snippet(text, groups, 300)
+        r["content"] = None
+
+
+def row_text(db, r: dict) -> str:
+    """Testo di un risultato della ricerca, riletto dal database se è enorme (vedi _prepare_row)."""
+    if r["content"] is not None:
+        return r["content"]
+    pages = db.get_document_text(r["sha256"], r["page_no"])
+    return pages[0]["content"] if pages else ""
 
 
 def count_hits(text: str, pats: list, stop_at: int) -> int:
     """Occorrenze dei pattern nel testo (come preview.find_spans), fermandosi a stop_at: per sapere se sono
     "troppe" non serve trovarle tutte (un foglio pieno di codici fiscali ne ha migliaia)."""
-    folded, n = None, 0
-    for p in pats:
-        if isinstance(p, preview.RawRegex):
-            found = (m for m in p.rx.finditer(text) if m.end() > m.start())
-        else:
-            if folded is None:
-                folded = preview.fold(text)
-            found = p.finditer(folded)
-        for _m in found:
-            n += 1
-            if n >= stop_at:
-                return n
+    n = 0
+    for _pos, block in text_blocks(text):
+        folded = None
+        for p in pats:
+            if isinstance(p, preview.RawRegex):
+                found = (m for m in p.rx.finditer(block) if m.end() > m.start())
+            else:
+                if folded is None:
+                    folded = preview.fold(block)
+                found = p.finditer(folded)
+            for _m in found:
+                n += 1
+                if n >= stop_at:
+                    return n
     return n
 
 
@@ -444,6 +518,9 @@ class PreviewPanel(ctk.CTkFrame):
         self._resize_job = None
         self._wheel_job = None
         self._anchor = None
+        self._drawing = False              # una pagina è in preparazione nell'altro thread
+        self._draw_reset = False           # ... e va mostrata dall'inizio
+        self._focus_next = None            # ... e poi va portata in vista questa occorrenza
         self.box_page = None               # pagina dei riquadri OCR quando si mostra un'immagine incollata
         self._temp_files: list[Path] = []  # anteprime temporanee di questo pannello (cancellate dopo)
         self._pending = None               # (riga, gruppi) del documento con troppe occorrenze, non caricato
@@ -569,8 +646,10 @@ class PreviewPanel(ctk.CTkFrame):
         MANY_HITS + 1): se sono di più l'anteprima non si carica da sola, si avvisa e si propone l'originale.
         Es. un foglio Excel pieno di codici fiscali cercati con una regex: migliaia di evidenziazioni
         rallentavano molto l'anteprima."""
-        if not groups or row.get("source") in ("archive", "db"):
-            self._show_now(row, groups)     # nessun termine da evidenziare, o un testo breve già pronto
+        if (not groups or row.get("source") in ("archive", "db")
+                or preview.preview_source(self.app.cfg, Path(row["path"]), row["doc_type"], row["sha256"])[0] == "text"):
+            # nessun termine da evidenziare, oppure un testo: si carica a pezzi, le occorrenze non pesano
+            self._show_now(row, groups)
             return
         self.token += 1
         token = self.token
@@ -667,13 +746,32 @@ class PreviewPanel(ctk.CTkFrame):
         self.box_page = None
         self._given_text = None
         meta_hit = row.get("source") == "meta"
-        if row.get("source") in ("archive", "db") or (
-                meta_hit and kind == "text" and not self.app.db.get_document_text(row["sha256"])):
+        if meta_hit and kind == "text":
+            sha = row["sha256"]
+            self._set_kind(None)
+
+            def ready(res):
+                if token != self.token:
+                    return
+                has_text, meta = res
+                if has_text:
+                    self._open_source(token, row, kind, path, page, meta_hit, tag)
+                else:
+                    self._given_text = meta or row["content"]
+                    self._loaded(token, "text", self.original, 0, None)
+
+            self.app.work.read(f"meta{id(self)}", lambda db: (bool(db.get_document_text(sha, cap=0)), db.meta_text(sha)),
+                               ready, owner=self)
+            return
+        if row.get("source") in ("archive", "db"):
             # risultato da una tabella dedicata senza un'anteprima del documento: si mostra quel testo
             # (file nell'archivio, tabella del database, metadati di un file senza testo)
-            self._given_text = (self.app.db.meta_text(row["sha256"]) if meta_hit else None) or row["content"]
+            self._given_text = row["content"]
             self._loaded(token, "text", self.original, 0, None)
             return
+        self._open_source(token, row, kind, path, page, meta_hit, tag)
+
+    def _open_source(self, token, row, kind, path, page, meta_hit, tag):
         if meta_hit:
             # trovato nei metadati: l'anteprima mostra il documento dalla prima pagina; i metadati sono nel testo
             page = 0
@@ -786,6 +884,8 @@ class PreviewPanel(ctk.CTkFrame):
 
     def _set_kind(self, kind):
         self.kind = kind
+        self._close_stream()
+        self._drop_render()
         self.many.grid_remove()
         if kind == "text":
             self.canvas.grid_remove()
@@ -797,42 +897,72 @@ class PreviewPanel(ctk.CTkFrame):
         self._update_nav()
 
     def _show_text(self):
-        content = getattr(self, "_given_text", None)
-        if content is None:
+        """Testo a pezzi (vedi textstream): subito il punto del risultato, il resto mentre si scorre."""
+        self._close_stream()
+        given, sha, db = getattr(self, "_given_text", None), self.sha256, self.app.db
+
+        def fetch(page_no, step):
+            if given is not None:
+                return (1, given) if step == 0 else None
             try:
-                pages = self.app.db.get_document_text(self.sha256)
-                want = getattr(self, "_text_page", None)
-                if want and want not in {p["page_no"] for p in pages}:
-                    # file enorme (migliaia di pagine): si mostra la pagina del risultato, non l'inizio
-                    pages = self.app.db.get_document_text(self.sha256, want) or pages
-                content = " ".join(p["content"] for p in pages)
-            except Exception:  # noqa: BLE001
-                content = ""
-        self.text.delete("1.0", "end")
-        self.text.insert("1.0", preview.wrap_for_display(content) or tr("(nessun testo)"))
-        highlight(self.text, content, self.groups)
+                return db.text_page(sha, page_no, step)
+            finally:
+                db.close()                # solo la connessione del thread che legge
+
+        self.stream = textstream.TextStream(self.text, fetch, self.app.call_in_gui, getattr(self, "_text_page", 1) or 1,
+                                            self.groups, first_hit, tr("(nessun testo)"))
+
+    def _close_stream(self):
+        stream, self.stream = getattr(self, "stream", None), None
+        if stream is not None:
+            stream.close()
 
     # ------------------------------------------------------------ render
     def render(self, reset_view: bool = False):
         if self.kind not in ("pdf", "image", "sheet") or not self.path:
             return
+        width = max(50, int((self.canvas.winfo_width() - 20) * self.zoom))
+        kind, path, page, groups, doc_type, sha = (self.kind, self.path, self.page, self.groups, self.doc_type,
+                                                   self.sha256)
+        # riquadri OCR salvati per questa pagina (solo pagine scansionate e immagini)
+        box_no = (self.box_page or page + 1) if kind != "sheet" and (path == self.original or self.box_page) else None
+
+        def draw(db):
+            if kind == "sheet":
+                return preview.render_sheet(path, doc_type, page, width, groups), 0
+            boxes = db.get_ocr_boxes(sha, box_no) if box_no else []
+            if kind == "pdf":
+                return preview.render_pdf_page(path, page, width, groups, boxes)
+            return preview.render_image(path, page, width, groups, boxes)
+
+        # pagina letta e disegnata in un altro thread: _rendered la mette nella finestra
+        if self.app.work is not None and self.app.work.read(f"page{id(self)}", draw, self._rendered, owner=self,
+                                                            error=self._render_failed):
+            self._drawing = True
+            self._draw_reset = self._draw_reset or reset_view
+
+    def _drop_render(self):
+        """La pagina in preparazione non serve più (altro documento)."""
+        if self._drawing:
+            self.app.work.cancel(f"page{id(self)}")
+        self._drawing = self._draw_reset = False
+        self._focus_next = None
+
+    def _render_failed(self, exc):
+        self._drawing = self._draw_reset = False
+        self.info.configure(text=tr("Errore anteprima: {exc}", exc=exc))
+        self._focus_waiting()
+
+    def _focus_waiting(self):
+        i, self._focus_next = self._focus_next, None
+        if i is not None and i < len(self.occ):
+            self.focus_occ(i)
+
+    def _rendered(self, res):
+        img, n = res
+        reset_view, self._drawing, self._draw_reset = self._draw_reset, False, False
+        extra = "  " + tr("({n} evid.)", n=n) if n else ""
         cw, ch = self.canvas.winfo_width(), self.canvas.winfo_height()
-        width = max(50, int((cw - 20) * self.zoom))
-        try:
-            # riquadri OCR salvati per questa pagina (solo pagine scansionate e immagini)
-            boxes = []
-            if self.kind != "sheet" and self.app.db and (self.path == self.original or self.box_page):
-                boxes = self.app.db.get_ocr_boxes(self.sha256, self.box_page or self.page + 1)
-            if self.kind == "sheet":
-                img, n = preview.render_sheet(self.path, self.doc_type, self.page, width, self.groups), 0
-            elif self.kind == "pdf":
-                img, n = preview.render_pdf_page(self.path, self.page, width, self.groups, boxes)
-            else:
-                img, n = preview.render_image(self.path, self.page, width, self.groups, boxes)
-            extra = "  " + tr("({n} evid.)", n=n) if n else ""
-        except Exception as exc:  # noqa: BLE001
-            self.info.configure(text=tr("Errore anteprima: {exc}", exc=exc))
-            return
         from PIL import ImageTk
 
         self._photo = ImageTk.PhotoImage(img)
@@ -856,6 +986,7 @@ class PreviewPanel(ctk.CTkFrame):
         self.lbl_zoom.configure(text=f"{int(self.zoom * 100)}%")
         self._update_nav(extra)
         self._draw_current()
+        self._focus_waiting()
 
     # -------------------------------------------------------- occorrenze
     def _collect_occurrences(self, token, kind, path):
@@ -920,6 +1051,9 @@ class PreviewPanel(ctk.CTkFrame):
         if page != self.page:
             self.page = page
             self.render(reset_view=True)
+        if self._drawing:
+            self._focus_next = i            # la pagina sta arrivando: ci si va appena è disegnata
+            return
         x, y, w, h = self._img_box
         cw, ch = self.canvas.winfo_width(), self.canvas.winfo_height()
         region = self.canvas.cget("scrollregion").split()
@@ -1006,6 +1140,8 @@ class PreviewPanel(ctk.CTkFrame):
             cx, cy = self.canvas.canvasx(px), self.canvas.canvasy(py)
             self._anchor = ((cx - x) / w, (cy - y) / h, px, py)
         self.zoom = new
+        if self._drawing:
+            self.app.work.cancel(f"page{id(self)}")     # tra poco si ridisegna con lo zoom nuovo
         self.lbl_zoom.configure(text=f"{int(self.zoom * 100)}%")
         # con la rotellina arrivano molti eventi: si renderizza una volta sola alla fine
         if self._wheel_job:
@@ -1041,6 +1177,8 @@ class AnnotationBar(ctk.CTkFrame):
         self.app = app
         self.path_id = None
         self.level = 0
+        self.loading = False               # nota in arrivo dal database: il riquadro vuoto non va salvato
+        self._lane = f"note{id(self)}"
         row = ctk.CTkFrame(self, fg_color="transparent")
         row.pack(**({"side": "left", "padx": 8, "pady": 4} if inline else {"fill": "x", "padx": 8, "pady": (6, 2)}))
         theme.caption(row, tr("Importanza"), app.fonts).pack(side="left", padx=(0, 8))
@@ -1076,17 +1214,26 @@ class AnnotationBar(ctk.CTkFrame):
 
     def load(self, path_id):
         self.path_id = path_id
-        level, note = (0, "")
-        if path_id and self.app.db:
-            level, note = self.app.db.annotation(path_id)
-        self.level = level
+        self.level, self._level_set = 0, False
         self.note.configure(state="normal")
         self.note.delete("1.0", "end")
-        self.note.insert("1.0", note)
-        if not path_id:
-            self.note.configure(state="disabled")
+        self.note.configure(state="disabled")
         self._paint()
         self.saved.configure(text="")
+        self.loading = bool(path_id and self.app.work)
+        if self.app.work:
+            self.app.work.cancel(self._lane)
+        if self.loading:
+            self.app.work.read(self._lane, lambda db: db.annotation(path_id), self._loaded, owner=self)
+
+    def _loaded(self, res):
+        level, note = res
+        self.loading = False
+        if not self._level_set:            # colore già scelto mentre si leggeva: vale quello
+            self.level = level
+        self.note.configure(state="normal")
+        self.note.insert("1.0", note)
+        self._paint()
 
     def _paint(self):
         for lvl, b in self.buttons.items():
@@ -1096,34 +1243,50 @@ class AnnotationBar(ctk.CTkFrame):
     def set_level(self, level: int):
         if not self.path_id:
             return
-        self.level = level
-        self.app.db.set_annotation(self.path_id, level=level)
+        self.level, self._level_set = level, True
         self._paint()
-        self.saved.configure(text=tr(theme.LEVEL_NAMES.get(level, "Nessuna")))
-        self.app.annotations_changed(self.path_id)
+        self._write(lambda db, pid: db.set_annotation(pid, level=level), tr(theme.LEVEL_NAMES.get(level, "Nessuna")))
+
+    def _write(self, fn, message: str):
+        """Salva nel thread delle scritture; se fn ritorna False non c'era niente da salvare."""
+        pid = self.path_id
+
+        def done(changed):
+            if changed is False:
+                return
+            if self.winfo_exists() and self.path_id == pid:
+                self.saved.configure(text=message)
+            self.app.annotations_changed(pid)
+
+        self.app.work.write(lambda db: fn(db, pid), done)
 
     def clear_note(self):
         """Cancella la nota del file (dopo conferma, se c'è una nota salvata)."""
         if not self.path_id:
             return
-        saved = self.app.db.annotation(self.path_id)[1]
+        pid = self.path_id
+        self.app.work.read(self._lane + "c", lambda db: db.annotation(pid)[1],
+                           lambda saved: self.path_id == pid and not self.loading and self._clear_note(saved), owner=self)
+
+    def _clear_note(self, saved: str):
         if saved and not messagebox.askyesno(tr("Cancella nota"), tr("Cancellare la nota di questo documento?"),
                                              icon="warning"):
             return
         self.note.delete("1.0", "end")
         if saved:
-            self.app.db.set_annotation(self.path_id, note="")
-            self.saved.configure(text=tr("Nota cancellata"))
-            self.app.annotations_changed(self.path_id)
+            self._write(lambda db, pid: db.set_annotation(pid, note=""), tr("Nota cancellata"))
 
     def save_note(self):
-        if not self.path_id:
+        if not self.path_id or self.loading or not self.app.work:
             return
         text = self.note.get("1.0", "end").strip()
-        if text != self.app.db.annotation(self.path_id)[1]:
-            self.app.db.set_annotation(self.path_id, note=text)
-            self.saved.configure(text=tr("Nota salvata"))
-            self.app.annotations_changed(self.path_id)
+
+        def save(db, pid):
+            if text == db.annotation(pid)[1]:
+                return False
+            db.set_annotation(pid, note=text)
+
+        self._write(save, tr("Nota salvata"))
 
 
 def round_rect(canvas, x0, y0, x1, y1, r, **kw):
@@ -1609,10 +1772,11 @@ class SearchPage(ctk.CTkFrame):
         self.btn_saved.pack(side="left", fill="x", expand=True, padx=6)
         ctk.CTkButton(bar, text=tr("Esporta risultati..."), command=self.export_results,
                       **small_btn).pack(side="left", fill="x", expand=True)
-        # visibile solo mentre una ricerca regex lavora (gira in un processo separato, si può fermare)
+        # visibile solo mentre una ricerca lavora (regex in un processo separato, le altre in un thread)
         self.btn_stop = ctk.CTkButton(go, text=tr("Ferma ricerca"), width=130, height=32, fg_color=theme.WARN_BTN,
                                       hover_color=theme.WARN_BTN_HOVER, command=self.stop_regex)
         self._rx_proc = None
+        self._job: searches.Background | None = None     # ricerca normale in corso (in un thread)
         self._rx_groups: list = []
         self._reselect = None
         self._notice_job = None
@@ -1642,7 +1806,7 @@ class SearchPage(ctk.CTkFrame):
 
         # ---- sotto, a tutta larghezza: testo estratto e anteprima con importanza e note
         bottom = ctk.CTkFrame(self.vpane, fg_color="transparent")
-        self.lbl = ctk.CTkLabel(bottom, text="", anchor="w")
+        self.lbl = ctk.CTkLabel(bottom, text="", anchor="w", corner_radius=6)
         self.lbl.pack(fill="x")
         self.notes = AnnotationBar(bottom, app, inline=True)           # importance and notes, full width
         self.notes.pack(side="bottom", fill="x", pady=(6, 0))
@@ -1650,6 +1814,10 @@ class SearchPage(ctk.CTkFrame):
         self.hpane.pack(fill="both", expand=True)
         self.raw_hits: list[str] = []
         self.raw_page = None
+        self._langs_read = False                 # the language list has arrived at least once
+        self._raw_wait = False                   # text on its way from the database
+        self._raw_mark = None                    # ... then mark this occurrence (page, k)
+        self._raw_asked = None                   # page asked for
         self._raw_args = None                    # what the text pane shows, to draw it again elsewhere
         self._raw_cur = None                     # occurrence marked in it
         self.windows: dict[str, PaneWindow] = {}         # panes in a window of their own
@@ -1828,8 +1996,10 @@ class SearchPage(ctk.CTkFrame):
         if self._rx_proc is not None:
             self._regex_take_rows()
             self._cancel_regex()
+        running = self._job is not None      # ricerca normale a metà: la pagina nuova la rifà
+        self._cancel_regex()
         self.remember_panes()
-        return {"panes": list(self.windows), "panes_opened": self._panes_opened,
+        return {"running": running, "panes": list(self.windows), "panes_opened": self._panes_opened,
                 "spec": self.spec(), "rows": self._rows, "groups": self.groups, "rx_groups": self._rx_groups,
                 "sort": self._sort, "ext_off": self._ext_off, "current": self.current, "split": self.split,
                 "auto_fuzzy": getattr(self, "_auto_fuzzy", 0)}
@@ -1841,6 +2011,9 @@ class SearchPage(ctk.CTkFrame):
         self.load_spec(snap["spec"])
         self.split = snap["split"]
         self._rx_groups, self._auto_fuzzy = snap["rx_groups"], snap["auto_fuzzy"]
+        if snap["running"]:
+            self.after(50, self.search)
+            return
         if snap["auto_fuzzy"]:
             self.set_notice(tr("Nessun risultato esatto: mostrati quelli con 1 errore di battitura o di OCR"), alert=True)
         if not snap["rows"]:
@@ -1875,12 +2048,12 @@ class SearchPage(ctk.CTkFrame):
         self.update_saved_badge()
 
     def refresh_languages(self):
-        from . import lang as lang_mod
+        if self.app.work:
+            self.app.work.read(f"lang{id(self)}", lambda db: db.languages(), self._set_languages, owner=self,
+                               error=lambda _exc: self._set_languages([]))
 
-        try:
-            langs = self.app.db.languages() if self.app._db_ready else []
-        except Exception:  # noqa: BLE001
-            langs = []
+    def _set_languages(self, langs):
+        self._langs_read = True
         self.lang_codes = {f"{lang_mod.name(code)} ({n})": code for code, n in langs}
         current = self.lang_var.get()
         self.lang_menu.configure(values=[self.all_langs, *self.lang_codes])
@@ -1928,8 +2101,11 @@ class SearchPage(ctk.CTkFrame):
         self.date_field.set(tr("Creato") if f.get("date_field") == "created" else tr("Modificato"))
         for k, v in self.flt.items():
             v.set(f.get(k, ""))
+        code = f.get("lang")
+        if code and not self._langs_read and code not in self.lang_codes.values():
+            self.lang_codes[lang_mod.name(code)] = code       # elenco delle lingue non ancora letto
+        self.lang_var.set(next((n for n, c in self.lang_codes.items() if c == code), self.all_langs))
         self.refresh_languages()
-        self.lang_var.set(next((n for n, c in self.lang_codes.items() if c == f.get("lang")), self.all_langs))
         self.color_query()
 
     # ---------------------------------------------- ricerche salvate, export
@@ -1960,12 +2136,14 @@ class SearchPage(ctk.CTkFrame):
         self.app.show("search")
         self.load_spec(item["spec"])
         new_ids = set(item.get("new") or [])
-        self.search()
-        if only_new and new_ids:
+
+        def keep_new():
             self._rows = [x for x in self._rows if x[0]["id"] in new_ids]
             self._build_ext_bar(reset=True)
             self.show_results()
             self.set_notice(tr("Solo i file nuovi della ricerca salvata «{name}»", name=item["name"]))
+
+        self.search(then=keep_new if only_new and new_ids else None)
         self.app.saved.mark_seen(item["id"])
         self.update_saved_badge()
 
@@ -1973,7 +2151,7 @@ class SearchPage(ctk.CTkFrame):
         if not self._rows:
             messagebox.showinfo(tr("Esporta"), tr("Nessun risultato da esportare: fai prima una ricerca."))
             return
-        rows = [dict(r, snippet_text=r["snippet"] or make_snippet(r["content"], g, 300))
+        rows = [dict(r, snippet_text=r["snippet"] or r.get("long_snippet") or make_snippet(r["content"], g, 300))
                 for r, g in self._visible_rows()]
         if not rows:
             messagebox.showinfo(tr("Esporta"), tr("Nessun risultato da esportare: fai prima una ricerca."))
@@ -2007,10 +2185,37 @@ class SearchPage(ctk.CTkFrame):
     def selected_folders(self) -> list[str]:
         return [cid for cid, v in self.cf_vars.items() if v.get()]
 
-    def meta_raw(self, r: dict) -> str:
+    def _read_raw(self, fn, done):
+        """Testo del riquadro grezzo letto nell'altro thread; intanto sync_raw aspetta."""
+        def ready(res):
+            self._raw_wait = False
+            mark, self._raw_mark = self._raw_mark, None
+            done(res)
+            if mark and self.raw_page == mark[0]:
+                self._mark_raw(mark[1])
+            elif mark and mark[0] != self._raw_asked:
+                self.sync_raw(*mark)
+
+        def failed(exc):
+            self._raw_wait, self._raw_mark = False, None
+            raise exc
+
+        self._raw_wait, self._raw_mark = True, None
+        self.app.work.read(f"raw{id(self)}", fn, ready, owner=self, error=failed)
+
+    def _drop_raw(self):
+        """Svuota il riquadro del testo e scarta quello che si stava leggendo."""
+        if self._raw_wait:
+            self.app.work.cancel(f"raw{id(self)}")
+        self._raw_wait, self._raw_mark = False, None
+        self._raw_args = self._raw_cur = None
+        self.raw.delete("1.0", "end")
+
+    @staticmethod
+    def meta_raw(db, r: dict) -> str:
         """Risultato nei metadati: tutti i metadati del file, una riga, poi il testo estratto."""
-        parts = [self.app.db.meta_text(r["sha256"]) or r["content"]]
-        pages = self.app.db.get_document_text(r["sha256"])
+        parts = [db.meta_text(r["sha256"]) or r["content"]]
+        pages = db.get_document_text(r["sha256"], cap=SHOW_LIMIT)
         if pages:
             body = []
             for p in pages:
@@ -2020,31 +2225,10 @@ class SearchPage(ctk.CTkFrame):
             parts.append(line + "\n" + tr("Testo estratto") + "\n" + line + "\n" + "\n\n".join(body))
         return "\n".join(parts)
 
-    RAW_LIMIT = 300_000     # caratteri mostrati nel riquadro del testo (fogli Excel enormi: milioni)
-
-    def _raw_window(self, content: str, first: int | None) -> str:
-        """Testo lunghissimo (es. un foglio da 50.000 righe): se ne mostra una parte, a partire dalla prima
-        occorrenza. Tutto intero terrebbe ferma la finestra per molti secondi (colorare e disegnare)."""
-        if len(content) <= self.RAW_LIMIT:
-            return content
-        if first is None:               # prima occorrenza: si cerca a blocchi, fermandosi al primo che ne ha
-            first = 0
-            pats = [p for terms in self.groups for p in preview.term_patterns(terms)]
-            for off in range(0, len(content), 200_000):
-                spans = preview.find_spans(content[off:off + 200_500], pats) if pats else []
-                if spans:
-                    first = off + min(a for a, _b in spans)
-                    break
-        start = max(0, min(first, len(content) - 1) - 2000)
-        nl = content.rfind("\n", 0, start)
-        if nl >= 0 and start - nl < 5000:
-            start = nl + 1              # si parte dall'inizio di una riga
-        return content[start:start + self.RAW_LIMIT]
-
     def show_raw(self, content: str, page_no, first: int | None = None):
         self._raw_args, self._raw_cur = (content, page_no, first), None
         content = unicodedata.normalize("NFC", content)  # anche per testi estratti prima della correzione
-        shown = self._raw_window(content, first)
+        shown = text_window(content, self.groups, first)
         self.raw.delete("1.0", "end")
         self.raw.insert("1.0", preview.wrap_for_display(shown))
         self.raw_hits = highlight(self.raw, shown, self.groups)
@@ -2059,14 +2243,25 @@ class SearchPage(ctk.CTkFrame):
         """Il testo raw segue l'occorrenza mostrata a destra: stessa pagina, k-esimo termine trovato."""
         if not self.current or self.current.get("source") == "meta":
             return      # metadati + testo intero: il riquadro non segue le pagine dell'anteprima
-        if page_no != self.raw_page:
-            pages = {p["page_no"]: p for p in self.app.db.get_document_text(self.current["sha256"], page_no)}
-            if page_no not in pages:
+        if self._raw_wait:
+            self._raw_mark = (page_no, k)       # testo in arrivo: si segna appena c'è
+            return
+        if page_no == self.raw_page:
+            self._mark_raw(k)
+            return
+        sha, name = self.current["sha256"], self.current["original_name"]
+
+        def show(pages):
+            page = next((p for p in pages if p["page_no"] == page_no), None)
+            if page is None:
                 return
-            self.show_raw(pages[page_no]["content"], page_no)
-            label = pages[page_no]["label"] or tr("pagina {n}", n=page_no)
-            self.lbl.configure(text=f"{shorten(self.current['original_name'], 60)}  –  {label}")
-        self._mark_raw(k)
+            self.show_raw(page["content"], page_no)
+            label = page["label"] or tr("pagina {n}", n=page_no)
+            self.say(f"{shorten(name, 60)}  –  {label}")
+
+        self._raw_asked = page_no
+        self._read_raw(lambda db: db.get_document_text(sha, page_no), show)
+        self._raw_mark = (page_no, k)
 
     def _mark_raw(self, k: int):
         self._raw_cur = (self.raw_page, k)
@@ -2111,7 +2306,8 @@ class SearchPage(ctk.CTkFrame):
         else:
             self.notice.pack_forget()      # no empty line above the results
         if not alert or not text:
-            self.notice.configure(text=text, fg_color="transparent", text_color=theme.WARN)
+            self.notice.configure(text=f"  {text}  " if text else "", text_color=theme.MARK_TEXT,
+                                  fg_color=theme.MARK_BG if text else "transparent")
             return
         self.notice.configure(text=f"  ⚠  {text}  ", fg_color=self.NOTICE_ALERT_BG, text_color="#FFFFFF")
         self._blink_notice(6)
@@ -2126,7 +2322,16 @@ class SearchPage(ctk.CTkFrame):
                               text_color=self.NOTICE_ALERT_BG if on else "#FFFFFF")
         self._notice_job = self.after(280, lambda: self._blink_notice(left - 1))
 
-    def search(self):
+    def say(self, text: str, mark: bool = False):
+        """Riga sopra il testo estratto. mark=True: messaggio della ricerca (in corso, nessun risultato...), nero su
+        bianco in entrambi i temi; altrimenti il percorso del risultato scelto, con i colori normali."""
+        mark = mark and bool(text)
+        self.lbl.configure(text=f"  {text}  " if mark else text, fg_color=theme.MARK_BG if mark else "transparent",
+                           text_color=theme.MARK_TEXT if mark else theme.TEXT)
+        self.lbl.pack_configure(fill="none" if mark else "x", anchor="w")       # sfondo solo dietro al testo
+
+    def search(self, then=None):
+        """then: funzione da chiamare quando i risultati sono in tabella (non per le ricerche regex)."""
         q = self.query.get("1.0", "end").strip()
         self.color_query()
         if not q or not self.app.ensure_db():
@@ -2145,13 +2350,46 @@ class SearchPage(ctk.CTkFrame):
         if self.regex.get():
             return self.search_regex(q, folders)
         preview.exact_words = self.exact.get()
-        try:
-            # "Cerca frase esatta": ogni riga è una frase di parole intere, una dopo l'altra.
-            # Nessun risultato: si riprova da soli tollerando 1 errore di battitura o di OCR
-            res = searches.run(self.app.db, self.spec(), self.app.cfg.watch_dirs, auto_fuzzy=True)
-        except Exception as exc:  # noqa: BLE001
-            messagebox.showerror(tr("Ricerca"), tr("Ricerca non valida:\n{exc}", exc=exc))
+        # "Cerca frase esatta": ogni riga è una frase di parole intere, una dopo l'altra.
+        # Nessun risultato: si riprova da soli tollerando 1 errore di battitura o di OCR
+        self._job = searches.Background(self.app.db, self.spec(), self.app.cfg.watch_dirs, self.app.call_in_gui,
+                                        lambda job: self._search_done(job, then), on_row=_prepare_row)
+        self.after(250, self._search_tick, self._job)
+
+    def _search_tick(self, job):
+        """Ricerca che dura più di un attimo: via i risultati vecchi, tempo trascorso e "Ferma ricerca"."""
+        if self._job is not job or not self.winfo_exists():
             return
+        if not self.btn_stop.winfo_manager():
+            self._clear_results()
+            self.btn_stop.pack(side="left", padx=(8, 0))
+        text = tr("Nessun risultato esatto: cerco anche con 1 errore...") if job.retrying else tr("Ricerca in corso...")
+        self.say(f"{text} {int(time.monotonic() - job.t0)} s", mark=True)
+        self.after(500, self._search_tick, job)
+
+    def _clear_results(self):
+        self.tree.delete(*self.tree.get_children())
+        self.results.clear()
+        self._rows = []
+        self._sort = None
+        self.current = None
+        self._drop_raw()
+        self._build_ext_bar(reset=True)
+
+    def _search_done(self, job, then):
+        if self._job is not job or not self.winfo_exists():
+            return                      # sostituita da un'altra ricerca
+        self._job = None
+        self.btn_stop.pack_forget()
+        if job.stopped or job.error:
+            self._clear_results()
+            self.say("")
+            if job.error:
+                messagebox.showerror(tr("Ricerca"), tr("Ricerca non valida:\n{exc}", exc=job.error))
+            else:
+                self.set_notice(tr("Ricerca fermata"))
+            return
+        res = job.result
         self.groups = res.groups
         self._auto_fuzzy = res.fuzzy_used
         if res.fuzzy_used:
@@ -2159,9 +2397,10 @@ class SearchPage(ctk.CTkFrame):
         self._rows = res.rows
         self._sort = None
         self._build_ext_bar(reset=True)
-        self._raw_args = self._raw_cur = None
-        self.raw.delete("1.0", "end")    # prima: show_results seleziona il primo risultato e riempie il testo
+        self._drop_raw()                 # prima: show_results seleziona il primo risultato e riempie il testo
         self.show_results()
+        if then:
+            then()
 
     def _cells(self, r: dict) -> tuple:
         page = r["label"] or str(r["page_no"])
@@ -2170,7 +2409,7 @@ class SearchPage(ctk.CTkFrame):
                 f"{r['score']:.1f}", fmt_time(r.get("ctime")), fmt_time(r.get("mtime")))
 
     def _insert_row(self, r: dict, groups: list) -> str:
-        snip = r["snippet"] or make_snippet(r["content"], groups, 160)
+        snip = r["snippet"] or r.get("row_snippet") or make_snippet(r["content"], groups, 160)
         iid = self.tree.insert("", "end", values=self._cells(r) + (snip,), groups=groups,
                                level=r.get("level") or 0, path=r.get("path") or "")
         self.results[iid] = r
@@ -2188,7 +2427,7 @@ class SearchPage(ctk.CTkFrame):
         text = tr("{n} risultati in {docs} documenti", n=len(visible), docs=docs)
         if len(visible) != len(self._rows):
             text += " · " + tr("filtro per estensione: {n} di {total}", n=len(visible), total=len(self._rows))
-        self.lbl.configure(text=text)
+        self.say(text if self._rows else tr("Nessun risultato"), mark=True)
         self.tree.set_header(*(self._sort or (None, False)))
         kids = self.tree.get_children()
         same = next((i for i in kids if self.results[i] is keep), None) if keep is not None else None
@@ -2339,8 +2578,8 @@ class SearchPage(ctk.CTkFrame):
         if self._rx_proc is not proc or not self.winfo_exists():
             return
         self._regex_take_rows()
-        self.lbl.configure(text=tr("Ricerca regex in corso...") + " " + tr(
-            "{s} s · {n} risultati finora", s=int(time.monotonic() - self._rx_t0), n=len(self._rx_rows)))
+        self.say(tr("Ricerca regex in corso...") + " " + tr(
+            "{s} s · {n} risultati finora", s=int(time.monotonic() - self._rx_t0), n=len(self._rx_rows)), mark=True)
         self.after(500, self._regex_tick, proc)
 
     def _regex_take_rows(self):
@@ -2360,7 +2599,9 @@ class SearchPage(ctk.CTkFrame):
             self.tree.focus(kids[0])
 
     def stop_regex(self):
-        """Pulsante "Ferma ricerca": chiude il processo; restano i risultati trovati fin lì."""
+        """Pulsante "Ferma ricerca". Regex: chiude il processo; restano i risultati trovati fin lì."""
+        if self._job is not None:
+            self._job.stop()
         proc = self._rx_proc
         if proc is not None:
             try:
@@ -2369,7 +2610,11 @@ class SearchPage(ctk.CTkFrame):
                 pass
 
     def _cancel_regex(self):
-        """Una ricerca nuova sostituisce quella regex in corso (i suoi risultati si scartano)."""
+        """Una ricerca nuova sostituisce quella in corso, regex o normale (i suoi risultati si scartano)."""
+        job, self._job = self._job, None
+        if job is not None:
+            job.stop()
+            self.btn_stop.pack_forget()
         proc, self._rx_proc = self._rx_proc, None
         if proc is not None:
             try:
@@ -2384,7 +2629,7 @@ class SearchPage(ctk.CTkFrame):
         self._rx_proc = None
         self.btn_stop.pack_forget()
         if status and status[0] == "error":
-            self.lbl.configure(text="")
+            self.say("")
             messagebox.showerror(tr("Ricerca"), tr("Ricerca non valida:\n{exc}", exc=status[1]))
             return
         if status is None:              # processo chiuso prima della fine (Ferma ricerca)
@@ -2395,7 +2640,7 @@ class SearchPage(ctk.CTkFrame):
         self._build_ext_bar()
         self.show_results(keep=self.current)
         if not self._rows:
-            self.lbl.configure(text=tr("{n} risultati in {docs} documenti", n=0, docs=0))
+            self.say(tr("Nessun risultato"), mark=True)
 
     def on_select(self, _e=None):
         sel = self.tree.selection()
@@ -2408,10 +2653,15 @@ class SearchPage(ctk.CTkFrame):
         if r.get("matches") is not None:
             self.groups = self._rx_groups  # regex: si evidenzia tutto ciò che corrisponde all'espressione
         self.current = r
-        if r.get("source") == "meta":
-            self.show_raw(self.meta_raw(r), None)
-        else:
+        if r.get("source") != "meta" and r["content"] is not None:
+            if self._raw_wait:
+                self._drop_raw()
             self.show_raw(r["content"], r["page_no"], first=r.get("first"))
+        else:
+            self._drop_raw()
+            meta, self._raw_asked = r.get("source") == "meta", r["page_no"]
+            self._read_raw((lambda db: self.meta_raw(db, r)) if meta else (lambda db: row_text(db, r)),
+                           lambda text: self.show_raw(text, None if meta else r["page_no"], first=r.get("first")))
         page = r["label"] or tr("pagina {n}", n=r["page_no"])
         text = f"{shorten(r['path'], 90)}  –  {page}  ({r['method']})"
         if r.get("matches") is not None:
@@ -2420,7 +2670,7 @@ class SearchPage(ctk.CTkFrame):
             text = (f"{shorten(r['path'], 60)}  –  {page}  ·  "
                     + tr("{n} occorrenze in questo foglio/pagina: scorrile con Occorrenza ◀ ▶",
                          n=f"{int(r['score']):,}".replace(",", ".")))
-        self.lbl.configure(text=text)
+        self.say(text)
         self.preview.show(r, self.groups)
 
 
@@ -2443,6 +2693,12 @@ class DocumentsPage(ctk.CTkFrame):
         self.important = important
         self.rows: dict[str, dict] = {}
         self.all_rows: list[dict] = []
+        self._late: dict | None = None        # colori e note cambiati mentre si legge l'elenco
+        self._fill = None                     # righe ancora da mettere nella tabella
+        self._fill_sort = None                # ordine con cui sono state preparate
+        self._touched: set[int] = set()       # documenti cambiati dopo averle preparate
+        self._keep: set[int] = set()          # documenti da riselezionare mentre si riempie
+        self._shown: list | None = None       # righe della tabella, con le loro celle
         self.ALL = tr("Tutti")
         self.status_names = {self.ALL: None, tr("Indicizzati"): "done", tr("In coda"): "pending",
                              tr("Saltati"): "skipped", tr("Errori"): "error"}
@@ -2508,7 +2764,7 @@ class DocumentsPage(ctk.CTkFrame):
         self.tree.bind("<Double-1>", self._double)
         self.tree.bind("<ButtonRelease-1>", self._folder_click, add="+")
         self.tree.bind("<Motion>", self._folder_cursor, add="+")
-        self.tree.bind("<Control-a>", lambda e: (self.tree.selection_set(self.tree.get_children()), "break")[1])
+        self.tree.bind("<Control-a>", lambda e: (self._all_rows_in(), self.tree.selection_set(self.tree.get_children()), "break")[-1])
         self.count = ctk.CTkLabel(left, text="", anchor="w")
         self.count.pack(fill="x", pady=(6, 0))
         self.preview = PreviewPanel(hpane, app)
@@ -2539,7 +2795,13 @@ class DocumentsPage(ctk.CTkFrame):
         if self.big_panel.winfo_ismapped():
             self.btn_big.configure(text="\u2190 " + tr("Documenti"), fg_color=theme.BTN, hover_color=theme.BTN_HOVER)
             return
-        n = sum(1 for r in self.app.db.big_files(self.app.cfg.max_file_mb * 1024 * 1024) if r["big"] != 2)
+        limit = self.app.cfg.max_file_mb * 1024 * 1024
+        self.app.work.read(f"bign{id(self)}", lambda db: sum(1 for r in db.big_files(limit) if r["big"] != 2),
+                           self._big_count, owner=self)
+
+    def _big_count(self, n: int):
+        if self.big_panel.winfo_ismapped():
+            return
         self.btn_big.configure(text=tr("File grandi") + (f"  ({n})" if n else ""),
                                fg_color=theme.WARN_BTN if n else theme.NEUTRAL,
                                hover_color=theme.WARN_BTN_HOVER if n else theme.NEUTRAL_HOVER)
@@ -2558,7 +2820,16 @@ class DocumentsPage(ctk.CTkFrame):
         if self.cf_filter.get() not in dirs:
             self.cf_filter.set(self.ALL)
         folder = self.cf_filter.get() if self.cf_filter.get() in dirs else None
-        self.all_rows = self.app.db.list_documents(status, folder, limit=200000, important=self.important)
+        important, self._late = self.important, {}
+        self.app.work.read(f"docs{id(self)}", lambda db: db.list_documents(status, folder, limit=200000,
+                                                                          important=important), self._listed, owner=self)
+
+    def _listed(self, rows: list[dict]):
+        late, self._late = self._late, None
+        for r in rows if late else ():
+            if r["id"] in late:                # colore o nota cambiati mentre si leggeva l'elenco
+                r["level"], r["note"] = late[r["id"]]
+        self.all_rows = rows
         self.apply_filter()
 
     def _schedule_filter(self):
@@ -2619,26 +2890,74 @@ class DocumentsPage(ctk.CTkFrame):
 
     def apply_filter(self):
         """Mostra i documenti il cui nome contiene tutte le parole scritte (senza accenti/maiuscole)."""
-        words = [fold(w) for w in self.text_filter.get().split()]
-        selected = {self.rows[i]["id"] for i in self.tree.selection() if i in self.rows}
-        self.tree.delete(*self.tree.get_children())
+        if self.app.work is None:
+            return
+        shown, self._touched = self._shown, set()
+        words, rows, sort = [fold(w) for w in self.text_filter.get().split()], self.all_rows, self.tree._sort
+        keys = [k for k, _t, _w in (self.IMPORTANT_COLUMNS if self.important else self.COLUMNS) if k != "level"]
+
+        def prepare(_db):
+            """Righe e celle da mostrare, già in ordine (con decine di migliaia di file richiede tempo)."""
+            out = [(r, self._values(r)) for r in rows
+                   if not words or all(w in fold(r["original_name"]) for w in words)]
+            if sort:
+                col, rev = sort
+                at = keys.index(col) if col in keys else None
+                out = sorted_items([(str(x[0]["level"] or "") if at is None else x[1][at], x) for x in out], rev)
+            return out, out == shown
+
+        self.app.work.read(f"fill{id(self)}", prepare, lambda res: self._fill_start(*res, bool(words), sort), owner=self)
+
+    FIRST, STEP = 200, 100      # righe messe subito nella tabella, poi per volta
+
+    def _fill_start(self, out: list, same: bool, filtered: bool, sort):
+        shown = (tr("{n} documenti su {total}", n=len(out), total=len(self.all_rows)) if filtered
+                 else tr("{n} documenti", n=len(out)))
+        self.count.configure(text=shown)
+        if same and self._fill is None and self._shown is not None and sort == self._fill_sort:
+            return                          # stesso elenco già mostrato
+        self._keep = {self.rows[i]["id"] for i in self.tree.selection() if i in self.rows} | (
+            self._keep if self._fill else set())
+        self._shown = out
+        self._fill, self._fill_sort = iter(out), sort
+        self.tree._resort = self.apply_filter
+        old = self.tree.get_children()
+        self.tree.delete(*old)
         self.rows.clear()
-        for r in self.all_rows:
-            if words and not all(w in fold(r["original_name"]) for w in words):
-                continue
+        if sort:
+            sort_arrows(self.tree)
+        self._fill_rows(self.FIRST, self._fill)
+
+    def _fill_rows(self, n: int | None, fill):
+        """Aggiunge le prossime n righe; il resto dopo, così la finestra risponde sempre."""
+        if fill is not self._fill or not self.winfo_exists():
+            return
+        end = time.monotonic() + 0.02
+        k = 0
+        for r, values in fill:
+            if r["id"] in self._touched:       # colore o nota cambiati dopo aver preparato le celle
+                values = self._values(r)
             tags = (f"lvl{r['level']}",) if r["level"] else ()
-            iid = self.tree.insert("", "end", values=self._values(r), tags=tags)
+            iid = self.tree.insert("", "end", values=values, tags=tags)
             set_level(self.tree, iid, r["level"])
             self.rows[iid] = r
-            if r["id"] in selected:
+            if r["id"] in self._keep:
                 self.tree.selection_add(iid)
-        sort_tree(self.tree)
-        shown = (tr("{n} documenti su {total}", n=len(self.rows), total=len(self.all_rows)) if words
-                 else tr("{n} documenti", n=len(self.rows)))
-        self.count.configure(text=shown)
+            k += 1
+            if n is not None and k >= n and time.monotonic() > end:
+                self.after(5, self._fill_rows, self.STEP, fill)
+                return
+        self._fill, self._keep = None, set()
+        self.tree._resort = None
+
+    def _all_rows_in(self):
+        """Per le azioni su tutto l'elenco: aggiunge subito le righe che mancano ancora."""
+        if self._fill is not None:
+            self._fill_rows(None, self._fill)
 
     def export(self):
         """Esporta l'elenco come è mostrato (filtro e ordine compresi), con importanza e note."""
+        self._all_rows_in()
         rows = [self.rows[i] for i in self.tree.get_children() if i in self.rows]
         if not rows:
             messagebox.showinfo(tr("Esporta"), tr("L'elenco è vuoto."))
@@ -2646,6 +2965,10 @@ class DocumentsPage(ctk.CTkFrame):
         export.ask_and_export(self, rows, kind="documents", title=tr("Importanti") if self.important else tr("Documenti"))
 
     def update_row(self, path_id: int, level: int, note: str):
+        if self._late is not None:
+            self._late[path_id] = (level, note or None)
+        self._touched.add(path_id)
+        self._shown = None                    # la tabella non è più quella preparata: la prossima si rifà
         for iid, r in self.rows.items():
             if r["id"] == path_id:
                 r["level"], r["note"] = level, note or None
@@ -2677,10 +3000,17 @@ class DocumentsPage(ctk.CTkFrame):
             messagebox.showinfo(tr("Documenti"), tr("Seleziona uno o più documenti."))
             return
         shas = {self.rows[i]["sha256"] for i in sel}
-        with self.app.db.transaction() as c:
-            c.executemany("UPDATE files SET status='pending', error=NULL WHERE sha256=?", [(x,) for x in shas])
-        self.app.indexer.wake.set()
-        self.refresh()
+
+        def save(db):
+            with db.transaction() as c:
+                c.executemany("UPDATE files SET status='pending', error=NULL WHERE sha256=?", [(x,) for x in shas])
+
+        def done(_res):
+            self.app.wake_indexer()
+            if self.winfo_exists():
+                self.refresh()
+
+        self.app.work.write(save, done)
 
 
 # ======================================================================
@@ -2694,12 +3024,18 @@ class BigFilesPanel(ctk.CTkFrame):
         self.app = app
         self.changed = changed
         self._shown = None
+        self._waiting: list[str] = []         # contenuti in attesa mostrati nell'elenco
         self.note = ctk.CTkLabel(self, text="", text_color=theme.TEXT_DIM, anchor="w", justify="left")
         self.note.pack(fill="x", pady=(0, 10))
         self.blocks = {}
         for key, title in (("wait", "In attesa di approvazione"), ("lock", "Bloccati")):
-            self.lbl = ctk.CTkLabel(self, text=tr(title), font=app.fonts.bold, anchor="w")
-            self.lbl.pack(fill="x", pady=(4, 4))
+            head = ctk.CTkFrame(self, fg_color="transparent")
+            head.pack(fill="x", pady=(4, 4))
+            self.lbl = ctk.CTkLabel(head, text=tr(title), font=app.fonts.bold, anchor="w")
+            self.lbl.pack(side="left")
+            if key == "wait":
+                self.btn_all = ctk.CTkButton(head, text=tr("Autorizza tutti"), width=150, command=self._approve_all)
+                self.btn_all.pack(side="right")
             box = ctk.CTkScrollableFrame(self, fg_color=theme.PANEL, border_width=1, border_color=theme.BORDER,
                                          corner_radius=8)
             box.pack(fill="both", expand=True, pady=(0, 10))
@@ -2710,7 +3046,10 @@ class BigFilesPanel(ctk.CTkFrame):
         if not self.app.ensure_db(quiet=True):
             return
         mb = self.app.cfg.max_file_mb
-        rows = self.app.db.big_files(mb * 1024 * 1024)
+        self.app.work.read(f"big{id(self)}", lambda db: db.big_files(mb * 1024 * 1024),
+                           lambda rows: self._show_files(mb, rows), owner=self)
+
+    def _show_files(self, mb: int, rows: list[dict]):
         shown = (mb, [(r["sha256"], r["big"], r["path"]) for r in rows])
         if shown == self._shown:
             return
@@ -2720,24 +3059,45 @@ class BigFilesPanel(ctk.CTkFrame):
             "come file normali (i testi enormi, es. CSV da GB, vengono letti a pezzi senza bloccare il programma; "
             "l'indice può crescere molto). \"Blocca\" li mette da parte.", mb=mb))
         groups = {"wait": [r for r in rows if r["big"] != 2], "lock": [r for r in rows if r["big"] == 2]}
+        self._waiting = [r["sha256"] for r in groups["wait"]]
+        self.btn_all.configure(state="normal" if self._waiting else "disabled")
         empty = {"wait": "Nessun file in attesa.", "lock": "Nessun file bloccato."}
         for key, (box, lbl, title) in self.blocks.items():
             for w in box.winfo_children():
                 w.destroy()
             items = groups[key]
-            lbl.configure(text=tr(title) + f"  ({len(items)})")
+            total = sum(r["size_bytes"] for r in items)
+            lbl.configure(text=tr(title) + f"  ({len(items)})" + (f"   ·   {self._size(total)}" if items else ""))
             if not items:
                 ctk.CTkLabel(box, text=tr(empty[key]), text_color=theme.TEXT_DIM, anchor="w").grid(
                     row=0, column=0, sticky="w", padx=12, pady=10)
             for i, r in enumerate(items):
                 self._row(box, i, r, key)
 
+    @staticmethod
+    def _size(size: int) -> str:
+        return f"{size / 1024 ** 3:.2f} GB" if size >= 1024 ** 3 else f"{size / 1024 ** 2:.0f} MB"
+
+    def _approve_all(self):
+        """Tutti i file in attesa mostrati nell'elenco vanno in coda; quelli bloccati restano bloccati."""
+        shas = list(self._waiting)
+        self._write(lambda db: db.approve_big(shas), wake=True)
+
+    def _write(self, fn, wake: bool):
+        def done(_res):
+            if wake:
+                self.app.wake_indexer()         # approvati: in coda subito, come file normali
+            if self.winfo_exists():
+                self.refresh()
+                self.changed()
+
+        self.app.work.write(fn, done)
+
     def _row(self, box, i: int, r: dict, key: str):
         row = ctk.CTkFrame(box, fg_color="transparent")
         row.grid(row=i, column=0, sticky="ew", padx=6, pady=3)
         row.grid_columnconfigure(0, weight=1)
-        size = r["size_bytes"]
-        size_txt = f"{size / 1024 ** 3:.2f} GB" if size >= 1024 ** 3 else f"{size / 1024 ** 2:.0f} MB"
+        size_txt = self._size(r["size_bytes"])
         text = ctk.CTkFrame(row, fg_color="transparent")
         text.grid(row=0, column=0, sticky="ew")
         ctk.CTkLabel(text, text=shorten(r["name"], 70) + "   ·   " + size_txt, font=self.app.fonts.bold,
@@ -2756,11 +3116,7 @@ class BigFilesPanel(ctk.CTkFrame):
                 row=0, column=1, padx=(8, 4))
 
     def _set(self, sha: str, state: int):
-        self.app.db.set_big(sha, state)
-        if state == 3 and self.app.indexer:
-            self.app.indexer.wake.set()         # approvato: in coda subito, come un file normale
-        self.refresh()
-        self.changed()
+        self._write(lambda db: db.set_big(sha, state), wake=state == 3)
 
 
 # ======================================================================
@@ -3258,6 +3614,8 @@ class App(ctk.CTk):
         self.ocr_var = tk.StringVar(master=self, value=self.default_ocr)
         self.ocr_var.trace_add("write", lambda *_: self._ocr_changed())
         self.db: Database | None = None
+        self.work: dbwork.DbWork | None = None     # letture e scritture del database fuori da questo thread
+        self._opening: dict | None = None
         self._db_ready = False
         self.current = "monitor"
         style_treeview()
@@ -3281,6 +3639,7 @@ class App(ctk.CTk):
     def _init_rest(self, background: bool) -> None:
         if background:
             self.withdraw()               # avvio automatico: solo l'icona vicino all'orologio
+        self._open_db()
         self._build()
         self._bind_zoom()
         low = " - WARNING: ui_zoom below 80" if int(self.cfg.ui_zoom or 100) < 80 else ""
@@ -3289,7 +3648,7 @@ class App(ctk.CTk):
         # niente barra di Windows (c'è l'intestazione del tema); poi si apre ingrandita nell'area di lavoro
         if not background:
             self.after(50, apply_frameless, self, 60, self.maximize)
-        self.after(600, self._start_daemon)
+        self.after(600, self._when_open, self._start_daemon)
         self.after(1000, self._tick)
 
     def _build(self):
@@ -3321,7 +3680,7 @@ class App(ctk.CTk):
             "settings": SettingsPage(content, self),
         }
         self.show(self.current)
-        self.after(300, lambda: self.ensure_db(quiet=True) and self.refresh_stats())
+        self.after(300, self._when_open, lambda: self.ensure_db(quiet=True) and self.refresh_stats())
 
     def _build_header(self):
         """Intestazione come in PCSnex: logo Panchang alto 17, versione, crediti; a destra lingua e stato."""
@@ -3583,10 +3942,18 @@ class App(ctk.CTk):
     def annotations_changed(self, path_id):
         """Colore o nota cambiati: la riga del file si aggiorna sul posto negli elenchi (senza ricaricarli,
         così la selezione e l'anteprima restano dove sono); la scheda Importanti si ricarica quando si apre."""
-        level, note = self.db.annotation(path_id)
-        for pid in self.db.same_content_ids(path_id):    # copies of the same content share it
-            for key in ("documents", "important"):
-                self.pages[key].update_row(pid, level, note)
+        def show(res):
+            (level, note), ids = res
+            for pid in ids:                              # copies of the same content share it
+                for key in ("documents", "important"):
+                    self.pages[key].update_row(pid, level, note)
+
+        # nella coda delle scritture: un cambio dopo l'altro, nessuno si perde
+        self.work.write(lambda db: (db.annotation(path_id), db.same_content_ids(path_id)), show)
+
+    def wake_indexer(self):
+        if self.indexer:
+            self.indexer.wake.set()
 
     def call_in_gui(self, fn, *args):
         """Da altri thread (icona, istanza unica): esegue fn nel thread dell'interfaccia."""
@@ -3727,13 +4094,17 @@ class App(ctk.CTk):
             lines = [tr("«{name}»: {n} nuovi file", name=item["name"], n=n) for item, n in found]
             self.tray.notify("\n".join(lines[:4]), tr("Ricerche salvate"))
 
-    def _index_mark(self):
-        try:
-            return tuple(self.db.conn.execute(
-                "SELECT (SELECT COUNT(*) FROM paths), (SELECT MAX(id) FROM document_contents),"
-                " (SELECT COUNT(*) FROM files WHERE status='done')").fetchone())
-        except Exception:  # noqa: BLE001
-            return None
+    def _check_index(self):
+        """Indice cambiato dall'ultima volta: si rifanno le ricerche salvate."""
+        def ready(mark):
+            if mark != self._saved_mark:
+                self._saved_mark = mark
+                self.check_saved()
+
+        self.work.read("mark", lambda db: tuple(db.conn.execute(
+            "SELECT (SELECT COUNT(*) FROM paths), (SELECT MAX(id) FROM document_contents),"
+            " (SELECT COUNT(*) FROM files WHERE status='done')").fetchone()), ready,
+            error=lambda _exc: None, skip_busy=True)
 
     # ----------------------------------------------------------------- backup
     def do_backup(self):
@@ -3781,6 +4152,7 @@ class App(ctk.CTk):
         if self.indexer:
             self.indexer.stop()
             self.indexer = None
+        self._stop_work()
         if self.db:
             self.db.close_all()
         self.db = None
@@ -3966,15 +4338,9 @@ class App(ctk.CTk):
             self.pages["monitor"].resources.sample()     # storico di CPU e RAM anche a finestra nascosta
             self._ticks += 1
             if self._ticks % 60 == 0 and self._db_ready:  # ogni minuto: indice cambiato -> ricerche salvate
-                mark = self._index_mark()
-                if mark is not None and mark != self._saved_mark:
-                    self._saved_mark = mark
-                    self.check_saved()
-            if self.state() != "withdrawn":
+                self._check_index()
+            if self.state() != "withdrawn" or self.tray:
                 self.refresh_stats()
-            elif self.tray and self._db_ready:
-                s = self.db.stats()
-                self.tray.update(self._tray_text(s))
         except Exception:  # noqa: BLE001
             pass
         self.after(1000, self._tick)
@@ -4041,9 +4407,12 @@ class App(ctk.CTk):
         self.after(80, self._pump)
 
     def reset_db(self):
+        if "search" in getattr(self, "pages", {}):
+            self.pages["search"]._cancel_regex()     # la ricerca in corso legge ancora il database di prima
         if self.indexer:
             self.indexer.stop()
             self.indexer = None
+        self._stop_work()
         if self.db:
             self.db.close()
         self.db = None
@@ -4056,8 +4425,16 @@ class App(ctk.CTk):
         if self._db_ready and self.db:
             return True
         try:
-            self.db = Database(self.cfg.db_file)
-            self.db.initialize()
+            opening, self._opening = self._opening, None
+            if opening is not None:              # apertura cominciata all'avvio in un altro thread
+                opening["thread"].join()
+                if opening["error"]:
+                    raise opening["error"]
+                self.db = opening["db"]
+            else:
+                self.db = Database(self.cfg.db_file)
+                self.db.initialize()
+            self.work = dbwork.DbWork(self.db, self)
             self._db_ready = True
             self.status.configure(text=f"DB: {os.path.basename(self.cfg.db_path)}")
             return True
@@ -4068,12 +4445,46 @@ class App(ctk.CTk):
                                                     exc=exc))
             return False
 
+    def _open_db(self):
+        """All'avvio il database si apre in un altro thread: dopo una chiusura brusca può richiedere tempo."""
+        state = {"db": None, "error": None}
+
+        def work():
+            db = Database(self.cfg.db_file)
+            try:
+                db.initialize()
+                state["db"] = db
+            except Exception as exc:  # noqa: BLE001
+                state["error"] = exc
+            finally:
+                db.close()
+
+        state["thread"] = threading.Thread(target=work, daemon=True, name="db-open")
+        state["thread"].start()
+        self._opening = state
+
+    def _when_open(self, fn):
+        """fn() quando il database aperto da _open_db è pronto (o non si è aperto)."""
+        if self._opening is not None and self._opening["thread"].is_alive():
+            self.after(50, self._when_open, fn)
+        else:
+            fn()
+
+    def _stop_work(self):
+        work, self.work = self.work, None
+        if work is not None:
+            work.stop()
+
     def refresh_stats(self):
-        if not self._db_ready:
-            return
-        try:
-            s = self.db.stats()
-        except Exception:  # noqa: BLE001
+        """Conteggi letti in un altro thread; se quelli di prima non sono ancora arrivati non se ne chiedono altri."""
+        if self._db_ready:
+            self.work.read("stats", lambda db: {**db.stats(), "db_size": db.db_size()}, self._show_stats,
+                           error=lambda _exc: None, skip_busy=True)
+
+    def _show_stats(self, s: dict):
+        if self.state() == "withdrawn":
+            if self.tray:
+                self.tray.update(self._tray_text(s))
             return
         if self.current == "monitor":
             self.pages["monitor"].refresh(s)
@@ -4086,6 +4497,7 @@ class App(ctk.CTk):
 
     def destroy(self):
         self._destroyed = True
+        self._stop_work()                # finisce di salvare note e colori
         super().destroy()
 
     def mainloop(self, *args, **kwargs):
