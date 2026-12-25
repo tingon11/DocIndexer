@@ -33,7 +33,7 @@ PATTERNS: list[tuple[str, str, str]] = [
      "mario.rossi@example.com"),
     # cellulari: 3xx + 7 cifre (o 6 se c'è il +39); fissi: 02, 06 o prefisso di 3-4 cifre
     ("Telefono italiano",
-     r"(?<![\w+])(?<!\d[.,-])(?<!\+\d\d[ \xa0.-])(?<!\+\d\d\d[ \xa0.-])"
+     r"(?:(?<![\w+])|(?<=tel)|(?<=cell)|(?<=fax))(?<!\d[.,-])(?<!\+\d\d[ \xa0.-])(?<!\+\d\d\d[ \xa0.-])"
      r"(?:(?:\+|00)39\)?[ \xa0.-]?3\d{2}[ \xa0./-]?\d{3}[ \xa0.-]?\d{3}"
      r"|(?:(?:\+|00)39\)?[ \xa0.-]?)?(?:"
      r"3\d{2}[ \xa0./-]?(?:\d{7}|\d{3}[ \xa0.-]\d{4}|\d{4}[ \xa0.-]\d{3}|\d{2}[ \xa0.-]\d{5}"
@@ -49,8 +49,9 @@ PATTERNS: list[tuple[str, str, str]] = [
     # IT e SM con la loro struttura (anche "IT 60 X 05428 11101 000000123456"), poi gli altri paesi
     ("IBAN",
      r"\b(?:(?:IT|SM)[ \xa0]?\d{2}[ \xa0]?[A-Z][ \xa0]?(?:\d[ \xa0]?){10}(?:[A-Z0-9][ \xa0]?){11}[A-Z0-9]"
+     r"|(?:MT|MU|SC)\d{2}(?:[ \xa0]?[A-Z0-9]{4}){6}[ \xa0]?[A-Z0-9]{2,3}"
      r"|(?:A[DELTZ]|B[AEGHRY]|C[HRYZ]|D[EKO]|E[EGS]|F[IOR]|G[BEILRT]|H[RU]|I[ELQS]|JO|K[WZ]|L[BCITUVY]"
-     r"|M[CDEKNRTU]|N[ILO]|OM|P[KLST]|QA|R[OSU]|S[ACDEIKOTV]|T[LNR]|UA|V[AG]|XK)\d{2}"
+     r"|M[CDEKNR]|N[ILO]|OM|P[KLST]|QA|R[OSU]|S[ADEIKOTV]|T[LNR]|UA|V[AG]|XK)\d{2}"
      r"(?:[A-Z0-9]{11,30}|[ \xa0][A-Z0-9]{4}(?:[ \xa0](?=[A-Z]{0,3}\d)[A-Z0-9]{4}){1,6}"
      r"(?:[ \xa0](?=[A-Z]{0,2}\d)[A-Z0-9]{1,3})?))\b",
      "IT60 X054 2811 1010 0000 0123 456"),
@@ -71,7 +72,7 @@ PATTERNS: list[tuple[str, str, str]] = [
      "192.168.1.10"),
     # la punteggiatura finale e la parentesi che chiude la frase non fanno parte dell'indirizzo
     ("Indirizzo web (URL)",
-     r"(?<!\w)(?:https?://|www\.)(?:[^\s<>\"'()]|\([^\s<>\"'()]*\))*"
+     r"(?:https?://|(?<!\w)www\.)(?:[^\s<>\"'()]|\([^\s<>\"'()]*\))*"
      r"(?:\([^\s<>\"'()]*\)|[^\s<>\"'().,;:!?\[\]{}»”’])",
      "https://www.osintinfo.net"),
     # lo stesso separatore tra giorno, mese e anno
@@ -84,9 +85,9 @@ PATTERNS: list[tuple[str, str, str]] = [
     ("Ora (hh:mm)",
      r"(?:(?<![^\W_])|(?<=\dT))(?<!\d:)(?<!\b[\da-f]{2}:)(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?!\d|:\w)",
      "17:24:01"),
-    # Visa, Mastercard, Maestro (16 cifre) e American Express (15)
+    # Visa, Mastercard, Maestro, JCB (16 cifre) e American Express (15)
     ("Carta di credito",
-     r"(?<!\w)(?<!\d[.,])(?<!\d{4}[ \xa0-])(?:(?:4\d{3}|5[0-8]\d{2}|6\d{3}|2[2-7]\d{2})(?:[ \xa0-]?\d{4}){3}"
+     r"(?<!\w)(?<!\d[.,])(?<!\d{4}[ \xa0-])(?:(?:4\d{3}|5[0-8]\d{2}|6\d{3}|2[2-7]\d{2}|35\d{2})(?:[ \xa0-]?\d{4}){3}"
      r"|3[47]\d{2}[ \xa0-]?\d{6}[ \xa0-]?\d{5})(?!\w|[ \xa0-]\d{4}(?!\d))",
      "4111 1111 1111 1111"),
     ("Importo in euro",
