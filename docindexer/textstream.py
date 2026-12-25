@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import bisect
 import threading
+import time
 
 from . import preview
 
@@ -34,6 +35,29 @@ def cut_pieces(text: str, size: int = PIECE) -> list[tuple[int, int]]:
     return out
 
 
+def piece_hits(body: str, groups: list) -> list[tuple[int, int]]:
+    """Occurrences in a piece, in reading order (one found by two rows of the search counts once)."""
+    return sorted(set(preview.find_spans(body, [p for terms in groups for p in preview.term_patterns(terms)])))
+
+
+def scan(pages, groups: list, stopped, report, every: float = 0.5) -> None:
+    """Counts the occurrences of a whole document, piece by piece as TextStream shows it. pages yields
+    (page_no, text). report([(page, piece, how many)], finished) gets all those found so far, now and then."""
+    found, last = [], time.monotonic()
+    for page, text in pages:
+        for i, (a, b) in enumerate(cut_pieces(text)):
+            if stopped():
+                return
+            n = len(piece_hits(text[a:b], groups))
+            if n:
+                found.append((page, i, n))
+            if time.monotonic() - last > every:
+                report(list(found), False)
+                last = time.monotonic()
+            time.sleep(0.001)             # huge files: the window keeps the processor when it needs it
+    report(found, True)
+
+
 class TextStream:
     """Riempie un CTkTextbox un pezzo per volta. fetch(page_no, step) legge una pagina: step 0 = quella (o la
     prima dopo, se manca), +1 / -1 = la successiva / la precedente; ritorna (page_no, testo) o None."""
@@ -44,10 +68,12 @@ class TextStream:
         self.pieces: list[dict] = []       # pezzi nel riquadro, dall'alto in basso
         self.closed = False
         self._busy = False
+        self.first: tuple | None = None    # (page, piece) shown at the start, once it has been read
+        self._want: tuple | None = None    # occurrence to go to as soon as the running read ends
         self._pages: dict[int, tuple[str, list]] = {}      # ultime pagine lette
         self._ends = {1: False, -1: False}                 # inizio / fine del documento raggiunti
         for tag in self.tb.tag_names():
-            if tag.startswith("hit"):
+            if tag.startswith("hit") or tag == "cur":
                 self.tb.tag_remove(tag, "1.0", "end")
         self.tb.delete("1.0", "end")
         self.tb.configure(yscrollcommand=self._scrolled)
@@ -74,6 +100,10 @@ class TextStream:
             return
         self._busy = False
         done(res)
+        want = self._want
+        if want is not None and not self._busy:
+            self._want = None
+            self.goto(*want)
 
     def _load(self, page_no: int, step: int) -> int | None:
         got = self.fetch(page_no, step)
@@ -99,9 +129,11 @@ class TextStream:
                     ln = bisect.bisect_right(starts, pos) - 1
                     spans.append((ln, pos - starts[ln]))
                 hits.append((gi, *spans))
+        order = sorted({(h[1], h[2]) for h in hits})         # same occurrences and order as piece_hits
         if not shown.endswith("\n"):
             shown += "\n"                 # ogni pezzo è fatto di righe intere: aggiungere e togliere resta semplice
-        return {"page": page, "i": i, "text": shown, "lines": shown.count("\n"), "hits": hits}
+        return {"page": page, "i": i, "text": shown, "lines": shown.count("\n"), "hits": hits,
+                "order": order}
 
     def _start(self, page_no: int) -> dict | None:
         page = self._load(page_no, 0)
@@ -132,6 +164,7 @@ class TextStream:
 
     # -------------------------------------------------------- riquadro (GUI)
     def _started(self, piece) -> None:
+        self.first = (piece["page"], piece["i"]) if piece else (0, 0)
         if piece is None:
             self.tb.insert("1.0", self.empty)
             return
@@ -140,6 +173,49 @@ class TextStream:
             ln, col = min(h[1] for h in piece["hits"])
             self.tb.see(f"{ln + 1}.{col}")
         self._check()
+
+    def goto(self, page: int, i: int, k: int, scroll: bool = True) -> None:
+        """Marks occurrence k of piece i of a page and brings it into view; a piece that is not in the box is
+        read first. scroll=False: only marks it, if it is there (the reader may have scrolled elsewhere)."""
+        self._want, base = None, 1
+        for p in self.pieces:
+            if (p["page"], p["i"]) == (page, i):
+                self._mark(base, p["order"], k, scroll)
+                return
+            base += p["lines"]
+        if not scroll or self.closed:
+            return
+        if self._busy:
+            self._want = (page, i, k)
+            return
+
+        def read():
+            if page not in self._pages:
+                self._load(page, 0)
+            return self._piece(page, i)
+
+        def done(piece):
+            if piece is None:
+                return
+            self.tb.delete("1.0", "end")
+            self.pieces = []
+            self._ends = {1: False, -1: False}
+            self._insert(piece, 1)
+            self._mark(1, piece["order"], k, True)
+            self._check()
+
+        self._run(read, done)
+
+    def _mark(self, base: int, order: list, k: int, scroll: bool) -> None:
+        self.tb.tag_remove("cur", "1.0", "end")
+        if not 0 <= k < len(order):
+            return
+        (l0, c0), (l1, c1) = order[k]
+        self.tb.tag_configure("cur", underline=True, borderwidth=2, relief="solid")
+        self.tb.tag_add("cur", f"{base + l0}.{c0}", f"{base + l1}.{c1}")
+        self.tb.tag_raise("cur")
+        if scroll:
+            self.tb.see(f"{base + l0}.{c0}")
 
     def _insert(self, piece: dict, step: int) -> None:
         if step > 0:

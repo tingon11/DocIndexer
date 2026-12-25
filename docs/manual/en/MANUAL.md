@@ -212,7 +212,7 @@ The **Resources used by DocIndexer** panel shows the CPU and RAM used by the pro
 
 **The extracted text**, at the bottom left, is the text of the page found, with the words highlighted; it follows the match shown in the preview.
 
-**The preview**, at the bottom right, shows the real page of the document with the matches framed: the arrows change page, **−**, **Fit** and **+** change the zoom (the mouse wheel scrolls the page), **◀ Match** and **Match ▶** jump from one hit to the next, **Open original** (or a double click on the result) opens the file with its program. For Office documents the preview is prepared with Office and may take a few seconds.
+**The preview**, at the bottom right, shows the real page of the document with the matches framed: the arrows change page, **−**, **Fit** and **+** change the zoom (the mouse wheel scrolls the page), **◀** and **▶** (**Matches**) jump from one hit to the next, **Open original** (or a double click on the result) opens the file with its program. For Office documents the preview is prepared with Office and may take a few seconds.
 
 **Importance and note.** The row at the bottom of the page gives the selected document a colour and a note (see [chapter 9](#9-importance-and-notes)).
 

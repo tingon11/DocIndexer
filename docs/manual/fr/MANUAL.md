@@ -212,7 +212,7 @@ Le cadre **Ressources utilisées par DocIndexer** montre le CPU et la RAM utilis
 
 **Le texte extrait**, en bas à gauche, est le texte de la page trouvée, avec les mots surlignés ; il suit l'occurrence montrée dans l'aperçu.
 
-**L'aperçu**, en bas à droite, montre la vraie page du document avec les occurrences encadrées : les flèches changent de page, **−**, **Ajuster** et **+** changent le zoom (la molette fait défiler la page), **◀ Occurrence** et **Occurrence ▶** passent d'un résultat à l'autre, **Ouvrir l'original** (ou un double clic sur le résultat) ouvre le fichier avec son programme. Pour les documents Office, l'aperçu est préparé avec Office et peut demander quelques secondes.
+**L'aperçu**, en bas à droite, montre la vraie page du document avec les occurrences encadrées : les flèches changent de page, **−**, **Ajuster** et **+** changent le zoom (la molette fait défiler la page), **◀** et **▶** (**Occurrences**) passent d'un résultat à l'autre, **Ouvrir l'original** (ou un double clic sur le résultat) ouvre le fichier avec son programme. Pour les documents Office, l'aperçu est préparé avec Office et peut demander quelques secondes.
 
 **Importance et note.** La ligne en bas de la page donne au document choisi une couleur et une note (voir le [chapitre 9](#9-importance-et-notes)).
 

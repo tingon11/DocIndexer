@@ -212,7 +212,7 @@ Kutia **Burimet e përdorura nga DocIndexer** tregon CPU-në dhe RAM-in që ka p
 
 **Teksti i nxjerrë**, poshtë majtas, është teksti i faqes së gjetur, me fjalët e theksuara; ai ndjek përputhjen që tregohet në paraparje.
 
-**Paraparja**, poshtë djathtas, tregon faqen e vërtetë të dokumentit me përputhjet në kornizë: shigjetat ndryshojnë faqen, **−**, **Përshtat** dhe **+** ndryshojnë zmadhimin (rrota e miut e lëviz faqen), **◀ Përputhje** dhe **Përputhje ▶** kalojnë nga një gjetje te tjetra, **Hap origjinalin** (ose një klikim i dyfishtë mbi rezultatin) e hap skedarin me programin e tij. Për dokumentet Office paraparja përgatitet me Office dhe mund të zgjasë disa sekonda.
+**Paraparja**, poshtë djathtas, tregon faqen e vërtetë të dokumentit me përputhjet në kornizë: shigjetat ndryshojnë faqen, **−**, **Përshtat** dhe **+** ndryshojnë zmadhimin (rrota e miut e lëviz faqen), **◀** dhe **▶** (**Përputhje**) kalojnë nga një gjetje te tjetra, **Hap origjinalin** (ose një klikim i dyfishtë mbi rezultatin) e hap skedarin me programin e tij. Për dokumentet Office paraparja përgatitet me Office dhe mund të zgjasë disa sekonda.
 
 **Rëndësia dhe shënimi.** Rreshti në fund të faqes i jep dokumentit të zgjedhur një ngjyrë dhe një shënim (shih [kapitullin 9](#9-rëndësia-dhe-shënimet)).
 

@@ -212,7 +212,7 @@ Panel **Zasoby używane przez DocIndexer** pokazuje CPU i RAM używane przez pro
 
 **Wyodrębniony tekst** na dole po lewej to tekst znalezionej strony z wyróżnionymi słowami; podąża za trafieniem pokazanym w podglądzie.
 
-**Podgląd** na dole po prawej pokazuje rzeczywistą stronę dokumentu z obramowanymi trafieniami: strzałki zmieniają stronę, **−**, **Dopasuj** i **+** zmieniają powiększenie (kółko myszy przewija stronę), **◀ Trafienie** i **Trafienie ▶** przeskakują od jednego trafienia do następnego, **Otwórz oryginał** (lub dwukrotne kliknięcie wyniku) otwiera plik w jego programie. W przypadku dokumentów Office podgląd jest przygotowywany przez Office i może to potrwać kilka sekund.
+**Podgląd** na dole po prawej pokazuje rzeczywistą stronę dokumentu z obramowanymi trafieniami: strzałki zmieniają stronę, **−**, **Dopasuj** i **+** zmieniają powiększenie (kółko myszy przewija stronę), **◀** i **▶** (**Trafienia**) przeskakują od jednego trafienia do następnego, **Otwórz oryginał** (lub dwukrotne kliknięcie wyniku) otwiera plik w jego programie. W przypadku dokumentów Office podgląd jest przygotowywany przez Office i może to potrwać kilka sekund.
 
 **Ważność i notatka.** Wiersz na dole strony nadaje wybranemu dokumentowi kolor i notatkę (zob. [rozdział 9](#9-ważność-i-notatki)).
 

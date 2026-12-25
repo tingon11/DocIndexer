@@ -33,7 +33,7 @@ from pathlib import Path
 import psutil
 
 from . import detect as dt
-from . import extractworker, ocr
+from . import extractworker, ocr, textenc
 from .config import ECO_MAX_LEVEL, AppConfig
 from .db import Database
 from .extractors import ExtractionError, Extractor
@@ -807,8 +807,8 @@ class Indexer:
             self.wake.set()
 
     def _retype_some(self, n: int = 20) -> None:
-        """Una volta sola dopo un aggiornamento di detect.py: riguarda i file che non erano stati riconosciuti.
-        Si leggono solo i primi byte. Se un disco è scollegato si riprova al prossimo avvio."""
+        """Una volta sola dopo un aggiornamento di detect.py o textenc.py: riguarda i file che non erano stati
+        riconosciuti (si leggono solo i primi byte) e rimette in coda i testi letti con la codifica sbagliata. Se un disco è scollegato si riprova al prossimo avvio."""
         if self._retypes is None:
             self._retypes = self.db.retype_todo()
             self._retype_missing = False
@@ -819,14 +819,22 @@ class Indexer:
             return
         batch, self._retypes = self._retypes[:n], self._retypes[n:]
         for r in batch:
+            too_big = r["size_bytes"] > self.cfg.max_file_mb * 1024 * 1024
             try:
+                if r.get("recheck"):
+                    # oltre il limite attuale non si rimette in coda: verrebbe saltato e perderebbe il testo
+                    if (not too_big or r["big"] == 3) and textenc.was_misread(r["path"], self.extractor.STREAM_BYTES):
+                        self.db.requeue_done(r["sha256"])
+                        self.wake.set()
+                    self.throttle.pace()
+                    continue
                 doc_type, mime = dt.detect(r["path"])
             except OSError:
                 self._retype_missing = True
                 continue
             if doc_type == dt.UNKNOWN:
                 continue
-            too_big = r["size_bytes"] > self.cfg.max_file_mb * 1024 * 1024 or r["big"] == 2
+            too_big = too_big or r["big"] == 2
             if too_big or self.extractor.module_on(doc_type):
                 self.db.retype(r["sha256"], doc_type, mime, too_big)
         if not self._retypes:
