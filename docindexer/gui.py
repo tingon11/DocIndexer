@@ -2495,7 +2495,7 @@ class SearchPage(ctk.CTkFrame):
             self._clear_results()
             self.btn_stop.pack(side="left", padx=(8, 0))
         text = tr("Nessun risultato esatto: cerco anche con 1 errore...") if job.retrying else tr("Ricerca in corso...")
-        self.say(f"{text} {int(time.monotonic() - job.t0)} s", mark=True)
+        self.say(f"{text} {int(time.monotonic() - job.t0)} s · {tr('Attendi...')}", mark=True)
         self.after(500, self._search_tick, job)
 
     def _clear_results(self):
@@ -2712,7 +2712,8 @@ class SearchPage(ctk.CTkFrame):
             return
         self._regex_take_rows()
         self.say(tr("Ricerca regex in corso...") + " " + tr(
-            "{s} s · {n} risultati finora", s=int(time.monotonic() - self._rx_t0), n=len(self._rx_rows)), mark=True)
+            "{s} s · {n} risultati finora", s=int(time.monotonic() - self._rx_t0), n=len(self._rx_rows))
+                 + " · " + tr("Attendi..."), mark=True)
         self.after(500, self._regex_tick, proc)
 
     def _regex_take_rows(self):

@@ -132,6 +132,7 @@ STRINGS = {
 # ------------------------------------------------------------------ ricerca regex in un processo separato, filtro per estensione
 "Ricerca in corso...": ("Searching...", "Recherche en cours...", "Suche läuft...", "Buscando...", "Αναζήτηση σε εξέλιξη...", "Kërkimi në vazhdim...", "Trwa wyszukiwanie..."),
 "Nessun risultato esatto: cerco anche con 1 errore...": ("No exact results: also searching with 1 error...", "Aucun résultat exact : recherche aussi avec 1 erreur...", "Keine exakten Treffer: Suche auch mit 1 Fehler...", "Sin resultados exactos: buscando también con 1 error...", "Κανένα ακριβές αποτέλεσμα: αναζήτηση και με 1 λάθος...", "Asnjë rezultat i saktë: po kërkoj edhe me 1 gabim...", "Brak dokładnych wyników: szukam też z 1 błędem..."),
+"Attendi...": ("Please wait...", "Veuillez patienter...", "Bitte warten...", "Espere...", "Περιμένετε...", "Prisni...", "Proszę czekać..."),
 "Ricerca fermata": ("Search stopped", "Recherche arrêtée", "Suche gestoppt", "Búsqueda detenida", "Η αναζήτηση διακόπηκε", "Kërkimi u ndal", "Wyszukiwanie zatrzymane"),
 "Autorizza tutti": ("Approve all", "Tout autoriser", "Alle zulassen", "Autorizar todos", "Έγκριση όλων", "Autorizo të gjitha", "Zatwierdź wszystkie"),
 "Ferma ricerca": ("Stop search", "Arrêter la recherche", "Suche stoppen", "Detener búsqueda", "Διακοπή αναζήτησης", "Ndalo kërkimin", "Zatrzymaj wyszukiwanie"),
