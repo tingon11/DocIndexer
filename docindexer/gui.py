@@ -589,6 +589,11 @@ class PreviewPanel(ctk.CTkFrame):
         self.occ: list[tuple[int, int, tuple]] = []   # (pagina 0-based, gruppo, riquadro 0..1)
         self.occ_i = -1
         self.on_occurrence = None                     # callback(pagina 1-based, indice nella pagina)
+        self.on_step = None                           # callback(±1) -> (i, n): moves in the extracted text
+        self.raw_n = 0                                # occurrences in the extracted text beside the preview
+        self._use_raw = False                         # nothing to browse here: the arrows move in that text
+        self._text_occ: list[tuple[int, int, int]] = []   # text preview: (page, piece, how many)
+        self._text_n, self._text_i, self._text_done = 0, -1, True
         self._occ_state()
 
         body = ctk.CTkFrame(self, fg_color="transparent")
@@ -628,12 +633,13 @@ class PreviewPanel(ctk.CTkFrame):
         """Takes over what another panel is showing (pane moved to another window): same document, page,
         zoom and occurrence, without loading it again."""
         self._temp_files, old._temp_files = old._temp_files, []
+        self.raw_n = old.raw_n
         if old.kind is None:                    # nothing shown, or still loading
             if row is not None:
                 self.show(row, old.groups)
             return
         for k in ("path", "page", "count", "zoom", "groups", "original", "title", "box_page", "occ", "occ_i",
-                  "_pending", "sha256", "doc_type", "_text_page", "_given_text"):
+                  "_pending", "sha256", "doc_type", "_text_page", "_given_text", "_use_raw"):
             if hasattr(old, k):
                 setattr(self, k, getattr(old, k))
         self._set_kind(old.kind)
@@ -641,7 +647,7 @@ class PreviewPanel(ctk.CTkFrame):
         self._highlight_name()
         self._occ_state(old._occ_text)
         if self.kind == "text":
-            self._show_text()
+            self._show_text(old._text_i)
         elif not self.occ:
             self._collect_occurrences(self.token, self.kind, self.path)     # were still being looked for
         elif 0 <= self.occ_i < len(self.occ):
@@ -663,7 +669,7 @@ class PreviewPanel(ctk.CTkFrame):
         token = self.token
         self._pending = (row, groups)
         self.groups = groups
-        self.occ, self.occ_i = [], -1
+        self._no_occ()
         self.original = Path(row["path"])
         self.title = row["original_name"]
         self.notes.load(row.get("id"))
@@ -713,6 +719,7 @@ class PreviewPanel(ctk.CTkFrame):
                                         "programma l'anteprima non viene caricata automaticamente.",
                                         n=self.MANY_HITS))
         self.many.grid(row=0, column=0, sticky="nsew")
+        self._use_raw = True
         self._occ_state(tr("Più di {n} occorrenze", n=self.MANY_HITS))
 
     def _show_anyway(self):
@@ -732,7 +739,7 @@ class PreviewPanel(ctk.CTkFrame):
         token = self.token
         self.groups = groups
         self.zoom = 1.0
-        self.occ, self.occ_i = [], -1
+        self._no_occ()
         self._occ_state(tr("Ricerca delle occorrenze..."))
         self.original = Path(row["path"])
         self.title = row["original_name"]
@@ -851,8 +858,8 @@ class PreviewPanel(ctk.CTkFrame):
             self.info.configure(text=self._title_text())
             self._highlight_name()
         if kind == "text":
-            self._show_text()
             self._occ_state("")
+            self._show_text()
         else:
             self.render(reset_view=True)
             self._collect_occurrences(token, kind, path)
@@ -881,7 +888,7 @@ class PreviewPanel(ctk.CTkFrame):
     def clear(self):
         """Svuota l'anteprima (es. dopo aver eliminato il documento mostrato)."""
         self.token += 1
-        self.occ, self.occ_i = [], -1
+        self._no_occ()
         self.path = self.original = None
         self.notes.load(None)
         preview.delete_temp(self._temp_files)
@@ -904,8 +911,9 @@ class PreviewPanel(ctk.CTkFrame):
             self.canvas.delete("all")
         self._update_nav()
 
-    def _show_text(self):
-        """Testo a pezzi (vedi textstream): subito il punto del risultato, il resto mentre si scorre."""
+    def _show_text(self, at: int = -1):
+        """Testo a pezzi (vedi textstream): subito il punto del risultato, il resto mentre si scorre.
+        at: occurrence to go back to (pane moved to another window)."""
         self._close_stream()
         given, sha, db = getattr(self, "_given_text", None), self.sha256, self.app.db
 
@@ -919,6 +927,86 @@ class PreviewPanel(ctk.CTkFrame):
 
         self.stream = textstream.TextStream(self.text, fetch, self.app.call_in_gui, getattr(self, "_text_page", 1) or 1,
                                             self.groups, first_hit, tr("(nessun testo)"))
+        self._text_occ, self._text_n, self._text_i, self._text_done = [], 0, -1, True
+        if not self.groups:
+            return
+        self._text_done = False
+        self._occ_state(tr("Ricerca delle occorrenze..."))
+        stream, groups, events = self.stream, self.groups, self.app.events
+
+        def pages():
+            if given is not None:
+                yield 1, given
+                return
+            got = db.text_page(sha, 0, 0)
+            while got is not None:
+                yield got
+                got = db.text_page(sha, got[0], 1)
+
+        def report(found, done):
+            events.put((self._text_ready, (stream, found, done, at)))
+
+        def work():
+            try:
+                textstream.scan(pages(), groups, lambda: stream.closed, report)
+            except Exception:  # noqa: BLE001  database closed or file removed meanwhile: what was found stays
+                report(None, True)
+            finally:
+                db.close()
+
+        threading.Thread(target=work, daemon=True, name="text-scan").start()
+
+    def _text_ready(self, stream, found, done: bool, at: int):
+        """Occurrences of the text preview counted so far (found=None: the count stopped, keep those)."""
+        if stream is not self.stream or stream.closed or self._text_done:
+            return
+        if stream.first is None:            # counted before the text got into the box
+            self.after(50, self._text_ready, stream, found, done, at)
+            return
+        if found is not None:
+            self._text_occ, self._text_n = found, sum(n for _p, _i, n in found)
+        self._text_done = done
+        if self._text_i < 0:
+            if at >= 0:
+                if at < self._text_n:
+                    self._focus_text(at)
+            else:
+                # the first one of the piece shown, or after it: only marked, the text does not move
+                i = 0
+                for page, piece, n in self._text_occ:
+                    if (page, piece) >= stream.first:
+                        self._focus_text(i, scroll=False)
+                        break
+                    i += n
+        if self._text_i < 0 and done and self._text_n:
+            self._focus_text(0, scroll=False)
+        self._text_state()
+
+    def _text_state(self):
+        if self._text_i >= 0:
+            more = "" if self._text_done else "+"
+            self._occ_state(f"{self._text_i + 1} / {self._text_n}{more}")
+        elif self._text_done:
+            self._use_raw = True
+            self._occ_state(tr("Nessuna occorrenza visibile"))
+
+    def _focus_text(self, i: int, scroll: bool = True):
+        """Text preview: goes to occurrence i of the document; the extracted text beside follows it."""
+        self._text_i, left, page_k, last = i, i, 0, None
+        for page, piece, n in self._text_occ:
+            if page != last:
+                page_k, last = 0, page
+            if left < n:
+                break
+            left -= n
+            page_k += n
+        else:
+            return
+        self.stream.goto(page, piece, left, scroll)
+        self._text_state()
+        if self.on_occurrence:
+            raw_page = page if self._given_text is None else (self._text_page or 1)
+            self.on_occurrence(raw_page, page_k + left)
 
     def _close_stream(self):
         stream, self.stream = getattr(self, "stream", None), None
@@ -1042,15 +1130,32 @@ class PreviewPanel(ctk.CTkFrame):
         self.occ = occ
         if not occ:
             self.occ_i = -1
+            self._use_raw = bool(self.groups)       # e.g. a phrase split over two lines of the PDF
             self._occ_state(tr("Nessuna occorrenza visibile") if self.groups else "")
             return
         # si parte dalla prima occorrenza della pagina del risultato scelto (o della successiva)
         first = next((i for i, o in enumerate(occ) if o[0] >= self.page), 0)
         self.focus_occ(first)
 
+    def _no_occ(self):
+        """Another document: nothing found yet."""
+        self.occ, self.occ_i = [], -1
+        self._text_occ, self._text_n, self._text_i, self._text_done = [], 0, -1, True
+        self._use_raw = False
+
     def step_occ(self, delta):
-        if self.occ:
+        if self.kind == "text" and self._text_n:
+            self._focus_text((self._text_i + delta) % self._text_n)
+        elif self.occ:
             self.focus_occ((self.occ_i + delta) % len(self.occ))
+        elif self._use_raw and self.raw_n and self.on_step:
+            i, n = self.on_step(delta)
+            self._occ_state(f"{i + 1} / {n}   ({tr('Testo estratto')})")
+
+    def raw_ready(self, n: int):
+        """The extracted text beside the preview has changed: n occurrences in it."""
+        self.raw_n = n
+        self._occ_state()
 
     def focus_occ(self, i):
         """Porta in vista l'occorrenza i: cambia pagina se serve e la centra."""
@@ -1083,6 +1188,8 @@ class PreviewPanel(ctk.CTkFrame):
             # non la diapositiva 1; altrimenti il riquadro del testo saltava al testo della diapositiva
             raw_page = self.box_page or page + 1
             where = tr("pag. {n}", n=page + 1)
+        if self.kind == "pdf" and not self.box_page and self.doc_type in preview.WORD_TYPES:
+            same, raw_page = self.occ, 1    # the text of a Word document is one page, its PDF has many
         self._occ_state(f"{i + 1} / {len(self.occ)}   ({where})")
         if self.on_occurrence:
             self.on_occurrence(raw_page, same.index(self.occ[i]))
@@ -1116,7 +1223,8 @@ class PreviewPanel(ctk.CTkFrame):
         if text is not None:
             self._occ_text = text
             self._fit_occ(self.lbl_occ.master.winfo_width())
-        state = "normal" if len(self.occ) > 1 else "disabled"
+        n = self._text_n if self.kind == "text" else len(self.occ)
+        state = "normal" if n > 1 or (self._use_raw and self.raw_n and self.on_step) else "disabled"
         self.btn_occ_prev.configure(state=state)
         self.btn_occ_next.configure(state=state)
 
@@ -1912,6 +2020,7 @@ class SearchPage(ctk.CTkFrame):
         p = PreviewPanel(master, self.app, notes=self.notes, on_detach=lambda: self.toggle_pane("preview"),
                          detached=detached)
         p.on_occurrence = self.sync_raw
+        p.on_step = self.step_raw
         return p
 
     def _pane(self, which: str):
@@ -2222,6 +2331,8 @@ class SearchPage(ctk.CTkFrame):
         self._raw_wait, self._raw_mark = False, None
         self._raw_args = self._raw_cur = None
         self.raw.delete("1.0", "end")
+        self.raw_hits = []
+        self.preview.raw_ready(0)
 
     @staticmethod
     def meta_raw(db, r: dict) -> str:
@@ -2250,6 +2361,7 @@ class SearchPage(ctk.CTkFrame):
                                               n=f"{len(shown):,}".replace(",", "."),
                                               total=f"{len(content):,}".replace(",", ".")))
         self.raw_page = page_no
+        self.preview.raw_ready(len(self.raw_hits))
 
     def sync_raw(self, page_no: int, k: int):
         """Il testo raw segue l'occorrenza mostrata a destra: stessa pagina, k-esimo termine trovato."""
@@ -2274,6 +2386,13 @@ class SearchPage(ctk.CTkFrame):
         self._raw_asked = page_no
         self._read_raw(lambda db: db.get_document_text(sha, page_no), show)
         self._raw_mark = (page_no, k)
+
+    def step_raw(self, delta: int) -> tuple[int, int]:
+        """Next or previous occurrence in the extracted text, when the preview has none to show."""
+        n = len(self.raw_hits)
+        k = (self._raw_cur[1] + delta) % n if self._raw_cur else 0 if delta > 0 else n - 1
+        self._mark_raw(k)
+        return k, n
 
     def _mark_raw(self, k: int):
         self._raw_cur = (self.raw_page, k)
@@ -2566,6 +2685,8 @@ class SearchPage(ctk.CTkFrame):
         self.current = None
         self._raw_args = self._raw_cur = None
         self.raw.delete("1.0", "end")
+        self.raw_hits = []
+        self.preview.raw_ready(0)
         self.btn_stop.pack(side="left", padx=(8, 0))
 
         def reader():
