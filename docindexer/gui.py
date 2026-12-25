@@ -3849,7 +3849,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(brand, text="  ·  " + tr("indicizzatore documenti"), font=(theme.mono_font(), 12),
                      text_color=theme.TEXT_FAINT).pack(side="left", pady=(3, 0))
 
-        # crediti, su tre righe (e-mail e sito cliccabili)
+        # crediti, su tre righe (e-mail e siti cliccabili)
         credits = ctk.CTkFrame(header, fg_color="transparent")
         credits.pack(side="left", padx=(28, 0))
         small = self.fonts.small
@@ -3863,10 +3863,12 @@ class App(ctk.CTk):
         mail.bind("<Button-1>", lambda e: __import__("webbrowser").open("mailto:andrea@osintinfo.net"))
         ctk.CTkLabel(row, text=tr("   tel. +393394601972"), font=small, height=17,
                      text_color=theme.TEXT_DIM).pack(side="left")
-        web = ctk.CTkLabel(credits, text="www.osintinfo.net", font=small, height=17, anchor="w", cursor="hand2",
-                           text_color=theme.ACCENT)
-        web.pack(anchor="w")
-        web.bind("<Button-1>", lambda e: __import__("webbrowser").open("https://www.osintinfo.net"))
+        sites = ctk.CTkFrame(credits, fg_color="transparent")
+        sites.pack(anchor="w")
+        for i, site in enumerate(("www.osintinfo.net", "www.seityai.com")):
+            web = ctk.CTkLabel(sites, text=site, font=small, height=17, cursor="hand2", text_color=theme.ACCENT)
+            web.pack(side="left", padx=(12 if i else 0, 0))
+            web.bind("<Button-1>", lambda e, s=site: __import__("webbrowser").open("https://" + s))
 
         right = ctk.CTkFrame(header, fg_color="transparent")
         right.pack(side="right", padx=(0, 14))
