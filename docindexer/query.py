@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import itertools
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Callable, Iterable
 
@@ -62,20 +63,30 @@ def _phrase_regex(seqs: list[list[str]], whole_last: bool) -> re.Pattern:
 
 def build(query: str, *, advanced: bool = False, exact: bool = False, any_order: bool = False,
           fuzzy: int = 0, vocabulary: Callable[[], Iterable[list[str]]] | None = None,
-          whole_line_phrase: bool = False) -> QueryPlan:
+          whole_line_phrase: bool = False, on_partial: Callable[[QueryPlan], None] | None = None) -> QueryPlan:
     """whole_line_phrase ("Cerca frase esatta"): ogni riga è una frase unica di parole intere,
-    anche senza virgolette."""
-    from .preview import search_terms  # import qui per evitare il ciclo preview <-> query
-
-    plan = QueryPlan(fts="")
-    star = "" if exact else "*"
+    anche senza virgolette.
+    on_partial(plan): fuzzy search only, called now and then while the vocabulary is still being read, with the
+    plan made of the variants found so far."""
+    opts = {"advanced": advanced, "exact": exact, "any_order": any_order, "fuzzy": fuzzy,
+            "whole_line_phrase": whole_line_phrase}
     variants_cache: dict[str, list[str]] = {}
     if fuzzy and not advanced:
         # tutte le parole insieme: il vocabolario (anche milioni di parole) si scorre una volta sola
         words = {w for line in query.splitlines() for _k, ws in parse_line(line) for w in ws}
         if words:
-            found = fuzzy_matches(words, vocabulary() if vocabulary else [], fuzzy)
+            partial = (lambda found: on_partial(_plan(query, found, **opts))) if on_partial else None
+            found = fuzzy_matches(words, vocabulary() if vocabulary else [], fuzzy, on_found=partial)
             variants_cache = {w: found[w] or [w] for w in words}
+    return _plan(query, variants_cache, **opts)
+
+
+def _plan(query: str, variants_cache: dict[str, list[str]], *, advanced: bool, exact: bool, any_order: bool,
+          fuzzy: int, whole_line_phrase: bool) -> QueryPlan:
+    from .preview import search_terms  # import qui per evitare il ciclo preview <-> query
+
+    plan = QueryPlan(fts="")
+    star = "" if exact else "*"
 
     def variants(w: str) -> list[str]:
         return variants_cache.get(w) or [w]
@@ -135,16 +146,26 @@ def ocr_form(word: str) -> str:
 
 
 def fuzzy_matches(words: Iterable[str], chunks: Iterable[list[str]], max_dist: int,
-                  ocr: bool = True) -> dict[str, list[str]]:
+                  ocr: bool = True, on_found: Callable[[dict[str, list[str]]], None] | None = None,
+                  every: float = 1.0) -> dict[str, list[str]]:
     """Per ogni parola, le parole del vocabolario (letto a blocchi) a distanza di Levenshtein <= max_dist, la
     più vicina per prima. ocr=True: anche le parole che, ridotte alla forma comune degli scambi OCR, distano al
-    massimo max_dist - 1 (una lettera letta male non conta come errore)."""
+    massimo max_dist - 1 (una lettera letta male non conta come errore).
+    on_found(variants so far): called while reading, when there are new ones, at most every `every` seconds and
+    for a small share of the time (a slow on_found is called less often)."""
     from rapidfuzz import process
     from rapidfuzz.distance import Levenshtein
 
     # parole molto corte: una tolleranza alta trova di tutto, la si limita
     todo = [(w, min(max_dist, max(1, len(w) // 2)), ocr_form(w) if ocr and len(w) >= 4 else None) for w in words]
     best: dict[str, dict[str, float]] = {w: {} for w, _d, _t in todo}
+
+    def ranked() -> dict[str, list[str]]:
+        return {w: [t for t, _d in sorted(f.items(), key=lambda x: (x[1], x[0]))][:MAX_VARIANTS]
+                for w, f in best.items()}
+
+    told: dict[str, list[str]] = {w: [] for w in best}
+    due = time.monotonic() + every
     for chunk in chunks:
         for w, dist, target in todo:
             found = best[w]
@@ -161,5 +182,11 @@ def fuzzy_matches(words: Iterable[str], chunks: Iterable[list[str]], max_dist: i
                     found[terms[k]] = min(found.get(terms[k], 99), d + 0.5)
             if len(found) > MAX_VARIANTS and len(found) != before:
                 best[w] = dict(sorted(found.items(), key=lambda x: (x[1], x[0]))[:MAX_VARIANTS])
-    return {w: [t for t, _d in sorted(f.items(), key=lambda x: (x[1], x[0]))][:MAX_VARIANTS]
-            for w, f in best.items()}
+        if on_found and time.monotonic() >= due:
+            now, t0 = ranked(), time.monotonic()
+            if now != told:
+                told = now
+                on_found(now)
+            end = time.monotonic()
+            due = end + max(every, 5 * (end - t0))
+    return ranked()

@@ -1517,6 +1517,7 @@ class ResultsList(tk.Frame):
         self.text.bind("<Down>", lambda e: self._move(1))
         self.text.bind("<Key>", lambda e: "break" if e.keysym not in ("Up", "Down", "Prior", "Next") else None)
         self._items: list[str] = []
+        self._fitted: dict[tuple[str, int], str] = {}
         self._full: list[list[str]] = []   # valori completi delle celle (per il tooltip)
         self._paths: list[str] = []        # percorso del file di ogni riga (tooltip di Nome e Cartella)
         for lvl, color in theme.LEVEL_COLORS.items():   # pallini dell'importanza nel loro colore
@@ -1560,11 +1561,26 @@ class ResultsList(tk.Frame):
             self.head.xview_scroll(offset, "pixels")
 
     def _fit(self, value: str, width: int) -> str:
-        if not width or self.font.measure(value) <= width - theme.px(self, 12):
+        if not width:
             return value
-        while value and self.font.measure(value + "…") > width - theme.px(self, 12):
-            value = value[:-1]
-        return value + "…"
+        fitted = self._fitted.get((value, width))      # folders, types and dates come back in many rows
+        if fitted is None:
+            if len(self._fitted) > 5000:
+                self._fitted.clear()
+            fitted = self._fitted[value, width] = self._cut(value, width - theme.px(self, 12))
+        return fitted
+
+    def _cut(self, value: str, room: int) -> str:
+        if self.font.measure(value) <= room:
+            return value
+        lo, hi = 0, len(value) - 1                     # longest beginning that fits, with the dots
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if self.font.measure(value[:mid] + "…") <= room:
+                lo = mid
+            else:
+                hi = mid - 1
+        return value[:lo] + "…"
 
     # --------------------------------------------------- API tipo Treeview
     def get_children(self):
@@ -1894,6 +1910,10 @@ class SearchPage(ctk.CTkFrame):
         self._rx_proc = None
         self._job: searches.Background | None = None     # ricerca normale in corso (in un thread)
         self._rx_groups: list = []
+        self._old_rows = False          # the table still has the results of the search before
+        self._taken = 0                 # results of the running search already looked at (see _take_rows)
+        self._only: set | None = None   # show only these documents (new files of a saved search)
+        self._pick_first = True         # select the first result as soon as it is there
         self._reselect = None
         self._notice_job = None
         self.update_saved_badge()
@@ -2115,7 +2135,7 @@ class SearchPage(ctk.CTkFrame):
         """Search and results, to put them back in a rebuilt page (no new search). A regex still running is
         stopped: the results found so far stay."""
         if self._rx_proc is not None:
-            self._regex_take_rows()
+            self._take_rows(self._rx_rows, everything=True)
             self._cancel_regex()
         running = self._job is not None      # ricerca normale a metà: la pagina nuova la rifà
         self._cancel_regex()
@@ -2258,13 +2278,11 @@ class SearchPage(ctk.CTkFrame):
         self.load_spec(item["spec"])
         new_ids = set(item.get("new") or [])
 
-        def keep_new():
-            self._rows = [x for x in self._rows if x[0]["id"] in new_ids]
-            self._build_ext_bar(reset=True)
-            self.show_results()
+        def tell():
             self.set_notice(tr("Solo i file nuovi della ricerca salvata «{name}»", name=item["name"]))
 
-        self.search(then=keep_new if only_new and new_ids else None)
+        only_new = only_new and bool(new_ids)
+        self.search(then=tell if only_new else None, only=new_ids if only_new else None)
         self.app.saved.mark_seen(item["id"])
         self.update_saved_badge()
 
@@ -2461,8 +2479,9 @@ class SearchPage(ctk.CTkFrame):
                            text_color=theme.MARK_TEXT if mark else theme.TEXT)
         self.lbl.pack_configure(fill="none" if mark else "x", anchor="w")       # sfondo solo dietro al testo
 
-    def search(self, then=None):
-        """then: funzione da chiamare quando i risultati sono in tabella (non per le ricerche regex)."""
+    def search(self, then=None, only: set | None = None):
+        """I risultati entrano in tabella man mano che si trovano (_take_rows).
+        then: funzione da chiamare quando ci sono tutti; only: solo i documenti con questi id."""
         q = self.query.get("1.0", "end").strip()
         self.color_query()
         if not q or not self.app.ensure_db():
@@ -2478,25 +2497,64 @@ class SearchPage(ctk.CTkFrame):
             return
         self.set_notice("")
         self._cancel_regex()
+        self._auto_fuzzy = 0
+        self._taken, self._only, self._pick_first = 0, only, then is None
         if self.regex.get():
-            return self.search_regex(q, folders)
+            return self.search_regex(q, folders, then)
         preview.exact_words = self.exact.get()
         # "Cerca frase esatta": ogni riga è una frase di parole intere, una dopo l'altra.
         # Nessun risultato: si riprova da soli tollerando 1 errore di battitura o di OCR
+        self._old_rows = True
         self._job = searches.Background(self.app.db, self.spec(), self.app.cfg.watch_dirs, self.app.call_in_gui,
                                         lambda job: self._search_done(job, then), on_row=_prepare_row)
         self.after(250, self._search_tick, self._job)
 
     def _search_tick(self, job):
-        """Ricerca che dura più di un attimo: via i risultati vecchi, tempo trascorso e "Ferma ricerca"."""
-        if self._job is not job or not self.winfo_exists():
+        """Ricerca che dura più di un attimo: via i risultati vecchi, dentro quelli trovati finora, tempo
+        trascorso e "Ferma ricerca"."""
+        if self._job is not job or job.done or not self.winfo_exists():
             return
-        if not self.btn_stop.winfo_manager():
+        if self._old_rows:
             self._clear_results()
+            self._old_rows = False
             self.btn_stop.pack(side="left", padx=(8, 0))
+        more = self._take_rows(job.rows)
         text = tr("Nessun risultato esatto: cerco anche con 1 errore...") if job.retrying else tr("Ricerca in corso...")
-        self.say(f"{text} {int(time.monotonic() - job.t0)} s", mark=True)
-        self.after(500, self._search_tick, job)
+        self._say_running(text, job.t0)
+        self.after(self.TICK_MORE if more else self.TICK, self._search_tick, job)
+
+    TICK, TICK_MORE = 250, 15       # ms between two looks at the running search; when rows are already waiting
+    TAKE = 0.03                     # seconds of work at a time in the window, which stays free to answer
+
+    def _say_running(self, text: str, t0: float):
+        self.say(text + " " + tr("{s} s · {n} risultati finora", s=int(time.monotonic() - t0), n=len(self._rows)),
+                 mark=True)
+
+    def _take_rows(self, found: list, everything: bool = False) -> bool:
+        """Mette in tabella i risultati trovati dall'ultima volta (found: elenco che cresce, [(riga, termini)]).
+        Lavora per poco tempo (salvo everything): True se ne restano da mettere."""
+        end = time.monotonic() + self.TAKE
+        before = len(self._rows)
+        while self._taken < len(found) and (everything or time.monotonic() < end):
+            r, groups = found[self._taken]
+            self._taken += 1
+            if self._only is not None and r["id"] not in self._only:
+                continue
+            self.groups = groups
+            self._rows.append((r, groups))
+            if self._ext_of(r) not in self._ext_off:
+                self._insert_row(r, groups)
+        if len(self._rows) > before:
+            self._count_ext()
+            if self._pick_first and self.current is None:
+                self._select_first()
+        return self._taken < len(found)
+
+    def _select_first(self):
+        kids = self.tree.get_children()
+        if kids:
+            self.tree.selection_set(kids[0])
+            self.tree.focus(kids[0])
 
     def _clear_results(self):
         self.tree.delete(*self.tree.get_children())
@@ -2510,26 +2568,46 @@ class SearchPage(ctk.CTkFrame):
     def _search_done(self, job, then):
         if self._job is not job or not self.winfo_exists():
             return                      # sostituita da un'altra ricerca
+        res = job.result
+        job.done = True
+        if self._old_rows and not job.error:
+            self._clear_results()
+            self._old_rows = False
+        n = self._taken
+        in_order = self._sort is None and len(res.rows) >= n and all(
+            a[0] is b[0] and a[1] is b[1] for a, b in zip(job.rows[:n], res.rows))
+        if in_order and not job.stopped and not job.error and self._take_rows(res.rows):
+            self.after(self.TICK_MORE, self._search_done, job, then)      # the others in a moment
+            return
         self._job = None
         self.btn_stop.pack_forget()
-        if job.stopped or job.error:
+        if job.error:
             self._clear_results()
             self.say("")
-            if job.error:
-                messagebox.showerror(tr("Ricerca"), tr("Ricerca non valida:\n{exc}", exc=job.error))
-            else:
-                self.set_notice(tr("Ricerca fermata"))
+            messagebox.showerror(tr("Ricerca"), tr("Ricerca non valida:\n{exc}", exc=job.error))
             return
-        res = job.result
+        if job.stopped:                 # restano i risultati trovati fin qui
+            self._take_rows(job.rows, everything=True)
+            self._auto_fuzzy = 1 if job.retrying and self._rows else 0
+            self._build_ext_bar()
+            self._say_count()
+            self.set_notice(tr("Ricerca fermata: mostrati i risultati trovati fin qui") if self._rows
+                            else tr("Ricerca fermata"))
+            return
         self.groups = res.groups
         self._auto_fuzzy = res.fuzzy_used
         if res.fuzzy_used:
             self.set_notice(tr("Nessun risultato esatto: mostrati quelli con 1 errore di battitura o di OCR"), alert=True)
-        self._rows = res.rows
-        self._sort = None
-        self._build_ext_bar(reset=True)
-        self._drop_raw()                 # prima: show_results seleziona il primo risultato e riempie il testo
-        self.show_results()
+        if in_order:                     # già in tabella, nel loro ordine
+            self._build_ext_bar()
+            if not self.tree.selection():
+                self._select_first()
+            self._say_count()
+        else:                            # ordine definitivo, o quello scelto nel frattempo
+            self._rows = [x for x in res.rows if self._only is None or x[0]["id"] in self._only]
+            self._apply_sort()
+            self._build_ext_bar()
+            self.show_results(keep=self.current)
         if then:
             then()
 
@@ -2554,11 +2632,7 @@ class SearchPage(ctk.CTkFrame):
         visible = self._visible_rows()
         for r, groups in visible:
             self._insert_row(r, groups)
-        docs = len({r["sha256"] for r, _g in visible})
-        text = tr("{n} risultati in {docs} documenti", n=len(visible), docs=docs)
-        if len(visible) != len(self._rows):
-            text += " · " + tr("filtro per estensione: {n} di {total}", n=len(visible), total=len(self._rows))
-        self.say(text if self._rows else tr("Nessun risultato"), mark=True)
+        self._say_count()
         self.tree.set_header(*(self._sort or (None, False)))
         kids = self.tree.get_children()
         same = next((i for i in kids if self.results[i] is keep), None) if keep is not None else None
@@ -2568,9 +2642,16 @@ class SearchPage(ctk.CTkFrame):
             self.tree.focus(same)
             self.tree.see(same)
             self.after(300, lambda: setattr(self, "_reselect", None))
-        elif kids and select_first:
-            self.tree.selection_set(kids[0])
-            self.tree.focus(kids[0])
+        elif select_first:
+            self._select_first()
+
+    def _say_count(self):
+        visible = self._visible_rows()
+        docs = len({r["sha256"] for r, _g in visible})
+        text = tr("{n} risultati in {docs} documenti", n=len(visible), docs=docs)
+        if len(visible) != len(self._rows):
+            text += " · " + tr("filtro per estensione: {n} di {total}", n=len(visible), total=len(self._rows))
+        self.say(text if self._rows else tr("Nessun risultato"), mark=True)
 
     def sort_results(self, col: int):
         """Clic sull'intestazione: A-Z, di nuovo Z-A (la colonna Estratto non si ordina)."""
@@ -2578,12 +2659,18 @@ class SearchPage(ctk.CTkFrame):
             return
         rev = not self._sort[1] if self._sort and self._sort[0] == col else False
         self._sort = (col, rev)
+        self._apply_sort()
+        self.show_results(keep=self.current)
+
+    def _apply_sort(self):
+        if self._sort is None:
+            return
+        col, rev = self._sort
         full = [x for x in self._rows if str(self._cells(x[0])[col]).strip()]
         empty = [x for x in self._rows if not str(self._cells(x[0])[col]).strip()]
         date = ResultsList.DATES.get(ResultsList.COLUMNS[col][0])
         full.sort(key=lambda x: x[0][date] if date else _sort_value(self._cells(x[0])[col]), reverse=rev)
         self._rows = full + empty
-        self.show_results(keep=self.current)
 
     # ------------------------------------------------- filtro per estensione
     @staticmethod
@@ -2624,6 +2711,23 @@ class SearchPage(ctk.CTkFrame):
         self._ext_width = 0
         self.after_idle(self._flow_ext)
 
+    def _count_ext(self):
+        """Results added by a running search: new numbers on the buttons, built again only for a new extension
+        (rebuilding them every time would flicker and lose clicks)."""
+        counts: dict[str, int] = {}
+        for r, _g in self._rows:
+            e = self._ext_of(r)
+            counts[e] = counts.get(e, 0) + 1
+        if set(counts) != set(self._ext_btns):
+            self._build_ext_bar()
+            return
+        for e, b in self._ext_btns.items():
+            text = f"{e or tr('senza estensione')}  {counts[e]}"
+            if b.cget("text") != text:
+                b.configure(text=text)
+        self._ext_width = 0
+        self.after_idle(self._flow_ext)
+
     def _flow_ext(self, width: int | None = None):
         """Dispone i pulsanti su più righe secondo la larghezza disponibile."""
         buttons = self._ext_extra + list(self._ext_btns.values())
@@ -2659,7 +2763,7 @@ class SearchPage(ctk.CTkFrame):
         self.show_results(keep=self.current)
 
     # ------------------------------------------------------------- regex
-    def search_regex(self, pattern: str, folders: list[str]):
+    def search_regex(self, pattern: str, folders: list[str], then=None):
         """Ricerca regex in un processo separato (vedi regexworker): un pattern lento su un testo lungo non
         congela la finestra, i risultati si contano man mano e la ricerca si può fermare."""
         pattern = " ".join(x.strip() for x in pattern.splitlines() if x.strip())
@@ -2678,9 +2782,9 @@ class SearchPage(ctk.CTkFrame):
         except OSError as exc:
             messagebox.showerror(tr("Ricerca"), tr("Ricerca non valida:\n{exc}", exc=exc))
             return
-        rows: list[dict] = []
+        rows: list[tuple[dict, list]] = []
         self._rx_proc, self._rx_rows, self._rx_t0 = proc, rows, time.monotonic()
-        self._rx_groups = [[preview.RawRegex(pattern)]]
+        groups = self._rx_groups = [[preview.RawRegex(pattern)]]
         self._sort = None
         self.current = None
         self._raw_args = self._raw_cur = None
@@ -2693,7 +2797,7 @@ class SearchPage(ctk.CTkFrame):
             status = None
             for kind, data in regexworker.read(proc):
                 if kind == "row":
-                    rows.append(data)
+                    rows.append((data, groups))
                 else:
                     status = (kind, data)
                     break
@@ -2701,7 +2805,7 @@ class SearchPage(ctk.CTkFrame):
                 proc.wait(timeout=5)
             except Exception:  # noqa: BLE001
                 proc.kill()
-            self.app.events.put((self._regex_done, (proc, rows, status)))
+            self.app.events.put((self._regex_done, (proc, rows, status, then)))
 
         threading.Thread(target=reader, daemon=True, name="regex-search").start()
         self._regex_tick(proc)
@@ -2710,26 +2814,9 @@ class SearchPage(ctk.CTkFrame):
         """Mentre la ricerca lavora: secondi trascorsi e risultati trovati finora."""
         if self._rx_proc is not proc or not self.winfo_exists():
             return
-        self._regex_take_rows()
-        self.say(tr("Ricerca regex in corso...") + " " + tr(
-            "{s} s · {n} risultati finora", s=int(time.monotonic() - self._rx_t0), n=len(self._rx_rows)), mark=True)
-        self.after(500, self._regex_tick, proc)
-
-    def _regex_take_rows(self):
-        """Mette in tabella i risultati arrivati dal processo dall'ultima volta (man mano che li trova)."""
-        new = self._rx_rows[len(self._rows):]
-        if not new:
-            return
-        first = not self._rows
-        for r in new:
-            self._rows.append((r, self._rx_groups))
-            if self._ext_of(r) not in self._ext_off:
-                self._insert_row(r, self._rx_groups)
-        self._build_ext_bar()
-        kids = self.tree.get_children()
-        if first and kids:
-            self.tree.selection_set(kids[0])
-            self.tree.focus(kids[0])
+        more = self._take_rows(self._rx_rows)
+        self._say_running(tr("Ricerca regex in corso..."), self._rx_t0)
+        self.after(self.TICK_MORE if more else self.TICK, self._regex_tick, proc)
 
     def stop_regex(self):
         """Pulsante "Ferma ricerca". Regex: chiude il processo; restano i risultati trovati fin lì."""
@@ -2756,7 +2843,7 @@ class SearchPage(ctk.CTkFrame):
                 pass
             self.btn_stop.pack_forget()
 
-    def _regex_done(self, proc, rows, status):
+    def _regex_done(self, proc, rows, status, then=None):
         if proc is not self._rx_proc:
             return                      # sostituita da un'altra ricerca
         self._rx_proc = None
@@ -2767,13 +2854,13 @@ class SearchPage(ctk.CTkFrame):
             return
         if status is None:              # processo chiuso prima della fine (Ferma ricerca)
             self.set_notice(tr("Ricerca regex fermata: mostrati i risultati trovati fin qui"))
-        self._regex_take_rows()
-        if self._sort is None:          # dal più ricco di occorrenze (se non hai già scelto un ordine)
-            self._rows.sort(key=lambda x: -x[0]["score"])
+        self._take_rows(rows, everything=True)
+        self._rows.sort(key=lambda x: -x[0]["score"])      # dal più ricco di occorrenze...
+        self._apply_sort()                                 # ... o nell'ordine scelto nel frattempo
         self._build_ext_bar()
         self.show_results(keep=self.current)
-        if not self._rows:
-            self.say(tr("Nessun risultato"), mark=True)
+        if then:
+            then()
 
     def on_select(self, _e=None):
         sel = self.tree.selection()
