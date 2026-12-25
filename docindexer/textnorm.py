@@ -30,6 +30,17 @@ def fold_char(c: str) -> str:
     return _SPECIAL.get(low, low)
 
 
+class _FoldTable(dict):
+    """Tabella per str.translate: ogni carattere si calcola la prima volta che si incontra."""
+
+    def __missing__(self, code: int) -> str:
+        self[code] = out = fold_char(chr(code))
+        return out
+
+
+_TABLE = _FoldTable()
+
+
 def fold(text: str) -> str:
     """Minuscolo e senza accenti/diacritici, stessa lunghezza dell'originale."""
-    return "".join(fold_char(c) for c in text)
+    return text.lower() if text.isascii() else text.translate(_TABLE)

@@ -92,8 +92,9 @@ def iter_regex(db, spec: dict, folders_all: list[str], limit: int = 500):
 
 
 def run(db, spec: dict, folders_all: list[str], limit: int = 500, stop: threading.Event | None = None,
-        auto_fuzzy: bool = False) -> Result:
-    """Esegue una ricerca. auto_fuzzy: se non trova nulla riprova tollerando 1 errore (battitura o OCR)."""
+        auto_fuzzy: bool = False, on_retry=None, on_row=None) -> Result:
+    """Esegue una ricerca. auto_fuzzy: se non trova nulla riprova tollerando 1 errore (battitura o OCR);
+    on_retry() viene chiamata prima di riprovare, on_row(riga, termini) appena letto ogni risultato."""
     from . import preview
     from . import query as query_mod
 
@@ -111,10 +112,21 @@ def run(db, spec: dict, folders_all: list[str], limit: int = 500, stop: threadin
                                sources=sources)
         return Result([(r, [r.get("matches") or []]) for r in rows], [])
 
+    def each(groups):
+        def call(row):
+            if stop is not None and stop.is_set():
+                raise InterruptedError
+            if on_row:
+                on_row(row, groups)
+        return call
+
     def once(fuzzy: int) -> Result:
         plan = query_mod.build(q, advanced=spec["advanced"], exact=spec["exact"], any_order=spec["any_order"],
-                               fuzzy=fuzzy, vocabulary=db.vocabulary, whole_line_phrase=spec["exact"])
-        rows = db.search_fts(plan.fts, folders, limit=limit, important=imp, filters=filters, sources=sources)
+                               fuzzy=fuzzy, vocabulary=lambda: db.vocabulary(stop), whole_line_phrase=spec["exact"])
+        if stop is not None and stop.is_set():
+            return Result([], plan.groups)
+        rows = db.search_fts(plan.fts, folders, limit=limit, important=imp, filters=filters, sources=sources,
+                             on_row=each(plan.groups))
         if spec["in_names"]:
             rows = db.search_names([preview.term_patterns(g) for g in plan.groups], folders,
                                    important=imp, filters=filters) + rows
@@ -122,11 +134,59 @@ def run(db, spec: dict, folders_all: list[str], limit: int = 500, stop: threadin
 
     res = once(int(spec["fuzzy"] or 0))
     if not res.rows and auto_fuzzy and not spec["fuzzy"] and not spec["advanced"]:
+        if on_retry:
+            on_retry()
         alt = once(1)
         if alt.rows:
             alt.fuzzy_used = 1
             return alt
     return res
+
+
+class Background:
+    """Ricerca in un thread, così la finestra non si blocca mai: senza risultati esatti si scorre tutto il
+    vocabolario dell'indice, che con elenchi da GB richiede tempo. on_done(job) arriva nel thread della finestra
+    tramite `post`; con job.error l'errore, con job.stopped True se la ricerca è stata fermata."""
+
+    def __init__(self, db, spec: dict, folders_all: list[str], post, on_done, limit: int = 500, on_row=None):
+        self.result = Result([], [])
+        self.error: Exception | None = None
+        self.retrying = False         # nessun risultato esatto: sta cercando con 1 errore
+        self.t0 = time.monotonic()
+        self._stop = threading.Event()
+        self._conn = None
+        self._lock = threading.Lock()
+        self._args = (db, dict(spec), list(folders_all), post, on_done, limit, on_row)
+        threading.Thread(target=self._work, daemon=True, name="search").start()
+
+    @property
+    def stopped(self) -> bool:
+        return self._stop.is_set()
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._lock:
+            if self._conn is not None:
+                self._conn.interrupt()        # ferma anche una query SQLite lunga
+
+    def _retry(self) -> None:
+        self.retrying = True
+
+    def _work(self) -> None:
+        db, spec, folders, post, on_done, limit, on_row = self._args
+        try:
+            with self._lock:
+                self._conn = db.conn
+            if not self.stopped:
+                self.result = run(db, spec, folders, limit=limit, stop=self._stop, auto_fuzzy=True,
+                                  on_retry=self._retry, on_row=on_row)
+        except Exception as exc:  # noqa: BLE001
+            self.error = None if self.stopped else exc
+        finally:
+            with self._lock:
+                self._conn = None
+            db.close()                        # solo la connessione di questo thread
+        post(on_done, self)
 
 
 def describe(spec: dict) -> str:

@@ -3,6 +3,7 @@
 """Riconoscimento del tipo di documento dal contenuto (magic bytes), non solo dall'estensione."""
 from __future__ import annotations
 
+import codecs
 import zipfile
 from pathlib import Path
 
@@ -52,6 +53,8 @@ _IMAGE_SIGNATURES = [
     (b"GIF89a", "image/gif"),
 ]
 
+HEAD_BYTES = 4096      # byte iniziali letti per riconoscere il tipo
+
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 # estensioni considerate "documenti" durante la scansione della cartella origine
@@ -67,7 +70,7 @@ def detect(path: str | Path) -> tuple[str, str]:
     """Ritorna (doc_type, mime)."""
     path = Path(path)
     with open(path, "rb") as fh:
-        head = fh.read(4096)
+        head = fh.read(HEAD_BYTES)
 
     # un PDF può avere qualche byte prima di "%PDF-"; ma un archivio zip/7z che CONTIENE un PDF non è un PDF
     if head.lstrip()[:5] == b"%PDF-" or (b"%PDF-" in head[:1024] and not head.startswith(
@@ -210,10 +213,33 @@ def _looks_like_text(head: bytes) -> bool:
         return True
     if b"\x00" in head:
         return False
-    for enc in ("utf-8", "cp1252"):
-        try:
-            head.decode(enc)
-            return True
-        except UnicodeDecodeError:
-            continue
-    return False
+    try:
+        # la lettura può tagliare a metà l'ultima lettera (in UTF-8 una cirillica occupa 2 byte): non è un errore
+        codecs.getincrementaldecoder("utf-8")().decode(head, final=len(head) < HEAD_BYTES)
+        return True
+    except UnicodeDecodeError:
+        pass
+    if looks_cp1251(head):
+        return True
+    try:
+        head.decode("cp1252")
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+def looks_cp1251(data: bytes) -> bool:
+    """Testo cirillico in Windows-1251 (da provare solo se non è UTF-8): le lettere sono tutte sopra 0xC0 e
+    stanno una accanto all'altra, mentre in Windows-1252 le accentate sono isolate tra lettere ASCII."""
+    letters = near = control = 0
+    prev = False
+    for i, b in enumerate(data):
+        high = b >= 0xC0
+        if high:
+            letters += 1
+            if prev or (i + 1 < len(data) and data[i + 1] >= 0xC0):
+                near += 1
+        elif b < 0x20 and b not in (0x09, 0x0A, 0x0C, 0x0D):
+            control += 1
+        prev = high
+    return letters >= 4 and near / letters > 0.8 and control <= len(data) // 100

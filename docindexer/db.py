@@ -24,6 +24,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -417,9 +418,10 @@ class Database:
         with self.transaction() as c:
             c.execute("UPDATE files SET status='pending' WHERE sha256=? AND status='processing'", (sha256,))
 
-    def mark_skipped(self, sha256: str, reason: str) -> None:
+    def mark_too_big(self, sha256: str, reason: str) -> None:
+        """File oltre il limite di dimensione. mime vuoto = saltato per la dimensione, non per il formato."""
         with self.transaction() as c:
-            c.execute("UPDATE files SET status='skipped', error=? WHERE sha256=?", (reason[:500], sha256))
+            c.execute("UPDATE files SET status='skipped', error=?, mime='' WHERE sha256=?", (reason[:500], sha256))
 
     def count_pending(self) -> int:
         return self.conn.execute("SELECT COUNT(*) FROM files WHERE status IN ('pending','processing')").fetchone()[0]
@@ -485,8 +487,44 @@ class Database:
             return 0
         with self.transaction() as c:
             return c.execute(f"UPDATE files SET status='pending', error=NULL WHERE status='skipped' AND doc_type IN"
-                             f" ({','.join('?' * len(doc_types))}) AND (size_bytes <= ? OR big = 3)",
+                             f" ({','.join('?' * len(doc_types))}) AND big != 2 AND (size_bytes <= ? OR big = 3)",
                              doc_types + [max_bytes]).rowcount
+
+    def requeue_resized(self, max_bytes: int, off_types: list[str]) -> int:
+        """Limite di dimensione alzato: i file saltati solo per la dimensione che ora ci rientrano tornano in
+        coda. Restano fuori quelli bloccati a mano e i tipi (off_types) che adesso non si possono leggere."""
+        with self.transaction() as c:
+            return c.execute("UPDATE files SET status='pending', error=NULL WHERE status='skipped' AND mime=''"
+                             f" AND doc_type NOT IN ({','.join('?' * len(off_types))})"
+                             " AND big != 2 AND size_bytes <= ?", off_types + [max_bytes]).rowcount
+
+    # ------------------------------------------------ tipo da riconoscere di nuovo
+    DETECT_VERSION = "2"      # da aumentare quando cambia il riconoscimento dei testi in detect.py
+
+    def retype_todo(self) -> list[dict]:
+        """File che una versione precedente di detect.py non ha riconosciuto: "unknown", oppure con
+        un'estensione di testo ma indicizzati solo per i metadati."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key='detect_v'").fetchone()
+        if row and row[0] == self.DETECT_VERSION:
+            return []
+        return [dict(r) for r in self.conn.execute(
+            "SELECT f.sha256, f.size_bytes, f.big, MIN(p.path) AS path FROM files f JOIN paths p ON p.sha256 = f.sha256"
+            " WHERE (f.status = 'skipped' AND f.doc_type = 'unknown') OR (f.status = 'done' AND f.doc_type = 'meta'"
+            " AND p.ext IN ('.txt','.csv','.tsv','.log','.md','.ini','.cfg','.conf','.json','.xml','.htm','.html',"
+            "'.srt','.yaml','.yml','.vcf','.ics','.eml','.sql')) GROUP BY f.sha256")]
+
+    def retype(self, sha256: str, doc_type: str, mime: str, too_big: bool) -> None:
+        """Tipo riconosciuto: un file troppo grande resta saltato (cambia solo il tipo), gli altri vanno in coda."""
+        with self.transaction() as c:
+            if too_big:
+                c.execute("UPDATE files SET doc_type=?, mime='' WHERE sha256=?", (doc_type, sha256))
+            else:
+                c.execute("UPDATE files SET doc_type=?, mime=?, status='pending', error=NULL WHERE sha256=?",
+                          (doc_type, mime, sha256))
+
+    def retype_done(self) -> None:
+        with self.transaction() as c:
+            c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('detect_v', ?)", (self.DETECT_VERSION,))
 
     # --------------------------------------------------------- file grandi
     def big_files(self, max_bytes: int) -> list[dict]:
@@ -494,7 +532,7 @@ class Database:
         return [dict(r) for r in self.conn.execute(
             "SELECT f.sha256, f.size_bytes, f.big, p.path, p.name, p.mtime FROM files f"
             " JOIN paths p ON p.id = (SELECT MIN(id) FROM paths WHERE sha256 = f.sha256)"
-            " WHERE f.size_bytes > ? AND f.big != 3 AND f.status = 'skipped' ORDER BY f.size_bytes DESC",
+            " WHERE (f.size_bytes > ? OR f.big = 2) AND f.big != 3 AND f.status = 'skipped' ORDER BY f.size_bytes DESC",
             (max_bytes,))]
 
     def set_big(self, sha256: str, state: int) -> None:
@@ -504,6 +542,12 @@ class Database:
                 c.execute("UPDATE files SET big=3, status='pending', error=NULL WHERE sha256=?", (sha256,))
             else:
                 c.execute("UPDATE files SET big=? WHERE sha256=?", (state, sha256))
+
+    def approve_big(self, shas: list[str]) -> None:
+        """Approva insieme più file grandi in attesa (non quelli bloccati nel frattempo)."""
+        with self.transaction() as c:
+            c.executemany("UPDATE files SET big=3, status='pending', error=NULL"
+                          " WHERE sha256=? AND big=0 AND status='skipped'", [(s,) for s in shas])
 
     def begin_stream(self, sha256: str) -> None:
         """File letto a pezzi: si toglie il testo vecchio, le pagine arrivano con append_pages()."""
@@ -559,7 +603,13 @@ class Database:
         with self._write_lock:
             self.conn.execute(f"PRAGMA incremental_vacuum({int(pages)})")
             self.conn.execute("INSERT INTO contents_fts(contents_fts, rank) VALUES ('merge', 500)")
-            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            # con una ricerca in corso il file -wal non si può svuotare: si rinuncia subito (riprova la prossima
+            # manutenzione) invece di aspettarla fino a 60 s tenendo ferme le altre scritture e la finestra
+            self.conn.execute("PRAGMA busy_timeout=0")
+            try:
+                self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            finally:
+                self.conn.execute("PRAGMA busy_timeout=60000")
 
     # ------------------------------------------------------------ duplicati
     def duplicates_exact(self) -> list[list[dict]]:
@@ -738,9 +788,9 @@ class Database:
 
     TEXT_CAP = 8_000_000      # caratteri caricati in una volta: i file enormi hanno migliaia di pagine
 
-    def get_document_text(self, sha256: str, page_no: int | None = None) -> list[dict]:
+    def get_document_text(self, sha256: str, page_no: int | None = None, cap: int = TEXT_CAP) -> list[dict]:
         """Testo del documento, pagina per pagina (o solo la pagina chiesta). Per i file enormi ci si ferma
-        dopo TEXT_CAP caratteri: caricarli tutti riempirebbe la memoria."""
+        dopo cap caratteri: caricarli tutti riempirebbe la memoria."""
         sql = "SELECT page_no, label, method, content FROM document_contents WHERE sha256=?"
         args: list = [sha256]
         if page_no is not None:
@@ -751,9 +801,17 @@ class Database:
             text = unpack(r["content"])
             out.append(dict(r, content=text))
             total += len(text)
-            if total > self.TEXT_CAP:
+            if total > cap:
                 break
         return out
+
+    def text_page(self, sha256: str, page_no: int, step: int = 0) -> tuple[int, str] | None:
+        """(numero, testo) di una pagina sola, per l'anteprima a pezzi: step 0 = page_no o la prima dopo,
+        +1 / -1 = la successiva / la precedente. None se non c'è."""
+        cond, order = (("page_no >= ?", "ASC"), ("page_no > ?", "ASC"), ("page_no < ?", "DESC"))[step]
+        r = self.conn.execute(f"SELECT page_no, content FROM document_contents WHERE sha256=? AND {cond}"
+                              f" ORDER BY page_no {order} LIMIT 1", (sha256, page_no)).fetchone()
+        return (r[0], unpack(r[1])) if r else None
 
     # --------------------------------------------------------------- search
     @staticmethod
@@ -811,21 +869,42 @@ class Database:
                 break
         return out
 
-    def vocabulary(self) -> list[str]:
-        """Tutte le parole indicizzate (normalizzate), per trovare le varianti della ricerca fuzzy.
-        Resta in memoria finché l'indice non cambia."""
-        key = self.conn.execute("SELECT COUNT(*), MAX(id) FROM document_contents").fetchone()
-        key = (key[0], key[1])
-        if getattr(self, "_vocab_key", None) != key:
-            self._vocab = [r[0] for r in self.conn.execute("SELECT term FROM contents_vocab")]
-            self._vocab_key = key
-        return self._vocab
+    VOCAB_KEEP = 300_000        # vocabolari fino a qui restano in memoria finché l'indice non cambia
+    VOCAB_CHUNK = 20_000
+
+    def vocabulary(self, stop: threading.Event | None = None) -> Iterator[list[str]]:
+        """Tutte le parole indicizzate (normalizzate), a blocchi, per trovare le varianti della ricerca fuzzy.
+        Con elenchi da milioni di righe sono milioni di parole: non si tengono tutte in memoria. Fuori dal
+        thread della finestra si lascia respiro all'interfaccia tra un blocco e l'altro."""
+        key = tuple(self.conn.execute("SELECT COUNT(*), MAX(id) FROM document_contents").fetchone())
+        cached = getattr(self, "_vocab", None)
+        words = cached[1] if cached and cached[0] == key else None
+        background = threading.current_thread() is not threading.main_thread()
+        cur = self.conn.execute("SELECT term FROM contents_vocab") if words is None else None
+        keep: list[str] | None = []
+        pos = 0
+        while stop is None or not stop.is_set():
+            if words is not None:
+                chunk = words[pos:pos + self.VOCAB_CHUNK]
+                pos += self.VOCAB_CHUNK
+            else:
+                chunk = [r[0] for r in cur.fetchmany(self.VOCAB_CHUNK)]
+            if not chunk:
+                if words is None and keep is not None:
+                    self._vocab = (key, keep)
+                return
+            if words is None and keep is not None:
+                keep = keep + chunk if len(keep) + len(chunk) <= self.VOCAB_KEEP else None
+            yield chunk
+            if background:
+                time.sleep(0.001)
 
     def search_fts(self, match: str, folders: list[str] | None = None, limit: int = 500,
                    important: bool = False, filters: dict | None = None,
-                   sources=("text",)) -> list[dict]:
+                   sources=("text",), on_row=None) -> list[dict]:
         """Esegue una query FTS5 già pronta (vedi query.build) nelle fonti scelte: testo dei documenti,
-        metadati, contenuto degli archivi, contenuto dei database. Un risultato per pagina/voce e per file."""
+        metadati, contenuto degli archivi, contenuto dei database. Un risultato per pagina/voce e per file.
+        on_row(riga): chiamata appena letto ogni risultato (es. per togliere i testi enormi dalla memoria)."""
         if not match:
             return []
         where, args = self._folder_filter(folders, important, filters)
@@ -844,8 +923,11 @@ class Database:
                 ORDER BY hits.score
                 LIMIT ?
             """
-            out += [dict(r, content=unpack(r["content"]))
-                    for r in self.conn.execute(sql, [match, limit * 4] + args + [limit])]
+            for r in self.conn.execute(sql, [match, limit * 4] + args + [limit]):
+                row = dict(r, content=unpack(r["content"]))
+                if on_row:
+                    on_row(row)
+                out.append(row)
         out.sort(key=lambda d: -d["score"])
         return out[:limit]
 

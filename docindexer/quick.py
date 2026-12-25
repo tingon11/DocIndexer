@@ -44,6 +44,7 @@ class QuickSearch(ctk.CTkToplevel):
         self.withdraw()
         self.app = app
         self._job = None
+        self._search: searches.Background | None = None
         self.rows: dict[str, dict] = {}
         decorate(self, tr("Ricerca rapida"), maximize=False, minimize=False)
         body = ctk.CTkFrame(self, fg_color=theme.PANEL, corner_radius=0)
@@ -90,6 +91,12 @@ class QuickSearch(ctk.CTkToplevel):
         return tr("Invio apre il file · Ctrl+Invio apre la ricerca in DocIndexer · Alt+Invio mostra nella cartella · "
                   "Esc chiude")
 
+    def _say(self, text: str, color=None, mark: bool = False):
+        """Riga sotto il campo di ricerca; mark=True: messaggio della ricerca, nero su bianco."""
+        self.info.configure(text=f"  {text}  " if mark else text, text_color=theme.MARK_TEXT if mark else color or theme.TEXT_DIM,
+                            fg_color=theme.MARK_BG if mark else "transparent")
+        self.info.pack_configure(fill="none" if mark else "x", anchor="w")
+
     def bring_up(self):
         self.deiconify()
         self.lift()
@@ -105,20 +112,39 @@ class QuickSearch(ctk.CTkToplevel):
 
     def search(self):
         self._job = None
+        self._cancel()
         q = self.var.get().strip()
         self.tree.delete(*self.tree.get_children())
         self.rows.clear()
         if len(q) < 2:
-            self.info.configure(text=self._hint(), text_color=theme.TEXT_DIM)
+            self._say(self._hint())
             return
         if not self.app.ensure_db(quiet=True):
-            self.info.configure(text=tr("DB non connesso"), text_color=theme.ERR)
+            self._say(tr("DB non connesso"), theme.ERR)
             return
         spec = {"query": q, "sources": ["text", "archive", "db"], "in_names": True}
-        try:
-            res = searches.run(self.app.db, spec, self.app.cfg.watch_dirs, limit=200, auto_fuzzy=True)
-        except Exception:  # noqa: BLE001  ricerca a metà mentre si scrive (es. virgolette aperte)
+        self._say(tr("Ricerca in corso..."), mark=True)
+        self._search = searches.Background(self.app.db, spec, self.app.cfg.watch_dirs, self.app.call_in_gui,
+                                           self._done, limit=200)
+
+    def _cancel(self):
+        """Si scrive ancora, o la finestra si chiude: la ricerca di prima non serve più."""
+        job, self._search = self._search, None
+        if job is not None:
+            job.stop()
+
+    def destroy(self):
+        self._cancel()
+        super().destroy()
+
+    def _done(self, job):
+        if self._search is not job or not self.winfo_exists():
             return
+        self._search = None
+        if job.error:                    # ricerca a metà mentre si scrive (es. virgolette aperte)
+            self._say(self._hint())
+            return
+        res = job.result
         seen = set()
         for r, _g in res.rows:
             if r["id"] in seen:
@@ -136,12 +162,11 @@ class QuickSearch(ctk.CTkToplevel):
             self.tree.selection_set(kids[0])
             self.tree.see(kids[0])
         if not kids:
-            self.info.configure(text=tr("Nessun risultato"), text_color=theme.TEXT_DIM)
+            self._say(tr("Nessun risultato"), mark=True)
         elif res.fuzzy_used:
-            self.info.configure(text=tr("Nessun risultato esatto: mostrati quelli con 1 errore di battitura o di OCR"),
-                                text_color=theme.WARN)
+            self._say(tr("Nessun risultato esatto: mostrati quelli con 1 errore di battitura o di OCR"), mark=True)
         else:
-            self.info.configure(text=tr("{n} file", n=len(kids)) + "   ·   " + self._hint(), text_color=theme.TEXT_DIM)
+            self._say(tr("{n} file", n=len(kids)) + "   ·   " + self._hint())
 
     def _tooltip(self, iid, col):
         r = self.rows.get(iid)
@@ -188,14 +213,16 @@ class QuickSearch(ctk.CTkToplevel):
         page = self.app.pages["search"]
         self.app.show("search")
         page.load_spec({"query": q, "sources": ["text", "archive", "db"], "in_names": True})
-        page.search()
-        if r:
+
+        def select():
             for iid, row in page.results.items():
                 if row["id"] == r["id"]:
                     page.tree.selection_set(iid)
                     page.tree.see(iid)
                     page.on_select()
                     break
+
+        page.search(then=select if r else None)
 
 
 def _when(ts) -> str:
