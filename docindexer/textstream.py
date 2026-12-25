@@ -37,7 +37,7 @@ def cut_pieces(text: str, size: int = PIECE) -> list[tuple[int, int]]:
 
 def piece_hits(body: str, groups: list) -> list[tuple[int, int]]:
     """Occurrences in a piece, in reading order (one found by two rows of the search counts once)."""
-    return sorted({span for terms in groups for span in preview.find_hits(body, terms)})
+    return sorted(set(preview.find_spans(body, [p for terms in groups for p in preview.term_patterns(terms)])))
 
 
 def scan(pages, groups: list, stopped, report, every: float = 0.5) -> None:

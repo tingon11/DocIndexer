@@ -196,6 +196,9 @@ class Database:
         self._local = threading.local()
         self._write_lock = threading.RLock()
         self._all: list[sqlite3.Connection] = []      # connessioni di tutti i thread (per close_all)
+        # its own lock: with the write lock, opening or closing a connection to read (the text preview does at
+        # every piece) waited for the end of the running write, minutes while a huge file is being indexed
+        self._all_lock = threading.Lock()
 
     # ---------------------------------------------------------------- setup
     @property
@@ -212,7 +215,7 @@ class Database:
             c.execute("PRAGMA synchronous=NORMAL")
             c.execute("PRAGMA foreign_keys=ON")
             self._local.conn = c
-            with self._write_lock:
+            with self._all_lock:
                 self._all.append(c)
         return c
 
@@ -255,12 +258,12 @@ class Database:
         if c is not None:
             c.close()
             self._local.conn = None
-            with self._write_lock:
+            with self._all_lock:
                 self._all = [x for x in self._all if x is not c]
 
     def close_all(self) -> None:
         """Chiude le connessioni di tutti i thread (prima di sostituire il file, es. ripristino di un backup)."""
-        with self._write_lock:
+        with self._write_lock, self._all_lock:
             for c in self._all:
                 try:
                     c.close()

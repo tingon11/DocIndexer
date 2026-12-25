@@ -947,6 +947,8 @@ class PreviewPanel(ctk.CTkFrame):
             events.put((self._text_ready, (stream, found, done, at)))
 
         def work():
+            while stream.first is None and not stream.closed:
+                time.sleep(0.02)            # first the text, then the count: they would slow each other down
             try:
                 textstream.scan(pages(), groups, lambda: stream.closed, report)
             except Exception:  # noqa: BLE001  database closed or file removed meanwhile: what was found stays
