@@ -557,15 +557,15 @@ class PreviewPanel(ctk.CTkFrame):
         occ_bar.pack(fill="x", padx=8, pady=(4, 0))
         # packed first: when the panel is narrow the occurrence label shrinks, not this button
         ctk.CTkButton(occ_bar, text=tr("Apri originale"), width=110, command=self.open_original).pack(side="right")
-        self.btn_occ_prev = ctk.CTkButton(occ_bar, text=tr("◀ Occorrenza"), width=80,
-                                          command=lambda: self.step_occ(-1))
+        # ◀ Occorrenze ▶ and then the count: its width changes at every step, the arrows must stay put
+        self.btn_occ_prev = ctk.CTkButton(occ_bar, text="◀", width=34, command=lambda: self.step_occ(-1))
         self.btn_occ_prev.pack(side="left")
+        ctk.CTkLabel(occ_bar, text=tr("Occorrenze")).pack(side="left", padx=6)
         self.lbl_occ = ctk.CTkLabel(occ_bar, text="", width=20, anchor="w")
         self._occ_text = ""
         tk.Misc.bind(occ_bar, "<Configure>", lambda e: self._fit_occ(e.width), add="+")
-        self.btn_occ_next = ctk.CTkButton(occ_bar, text=tr("Occorrenza ▶"), width=80,
-                                          command=lambda: self.step_occ(1))
-        self.btn_occ_next.pack(side="left", padx=(6, 0))
+        self.btn_occ_next = ctk.CTkButton(occ_bar, text="▶", width=34, command=lambda: self.step_occ(1))
+        self.btn_occ_next.pack(side="left")
         self.lbl_occ.pack(side="left", padx=6)                 # last: it never pushes a button out
         if notes is None:
             self.notes = AnnotationBar(self, app)
@@ -1210,7 +1210,7 @@ class PreviewPanel(ctk.CTkFrame):
         """Occurrence text in the room left by the buttons: without the page (shown above) or shortened."""
         s = theme.scaling(self) or 1.0
         free = width - sum(w.winfo_reqwidth() for w in self.lbl_occ.master.winfo_children() if w is not self.lbl_occ)
-        free = free / s - 30                           # gaps; logical pixels, like the font
+        free = free / s - 36                           # gaps; logical pixels, like the font
         text, font = self._occ_text, self.lbl_occ.cget("font")
         if width > 1 and font.measure(text) > free:
             text = text.split("   (")[0]
@@ -2801,7 +2801,7 @@ class SearchPage(ctk.CTkFrame):
             # regex: un risultato per pagina o foglio intero (un foglio Excel = una riga, anche se lungo
             # centinaia di pagine di anteprima); qui si dice quante occorrenze contiene
             text = (f"{shorten(r['path'], 60)}  –  {page}  ·  "
-                    + tr("{n} occorrenze in questo foglio/pagina: scorrile con Occorrenza ◀ ▶",
+                    + tr("{n} occorrenze in questo foglio/pagina: scorrile con ◀ Occorrenze ▶",
                          n=f"{int(r['score']):,}".replace(",", ".")))
         self.say(text)
         self.preview.show(r, self.groups)

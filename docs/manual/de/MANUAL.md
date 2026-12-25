@@ -212,7 +212,7 @@ Der Bereich **Von DocIndexer genutzte Ressourcen** zeigt CPU und RAM, die das Pr
 
 **Der extrahierte Text** unten links ist der Text der gefundenen Seite mit den hervorgehobenen Wörtern; er folgt dem Treffer, der in der Vorschau gezeigt wird.
 
-**Die Vorschau** unten rechts zeigt die echte Seite des Dokuments mit umrahmten Treffern: Die Pfeile wechseln die Seite, **−**, **Einpassen** und **+** ändern den Zoom (das Mausrad verschiebt die Seite), **◀ Treffer** und **Treffer ▶** springen von Fundstelle zu Fundstelle, **Original öffnen** (oder ein Doppelklick auf das Ergebnis) öffnet die Datei mit ihrem Programm. Bei Office-Dokumenten wird die Vorschau mit Office erstellt und kann einige Sekunden dauern.
+**Die Vorschau** unten rechts zeigt die echte Seite des Dokuments mit umrahmten Treffern: Die Pfeile wechseln die Seite, **−**, **Einpassen** und **+** ändern den Zoom (das Mausrad verschiebt die Seite), **◀** und **▶** (**Treffer**) springen von Fundstelle zu Fundstelle, **Original öffnen** (oder ein Doppelklick auf das Ergebnis) öffnet die Datei mit ihrem Programm. Bei Office-Dokumenten wird die Vorschau mit Office erstellt und kann einige Sekunden dauern.
 
 **Wichtigkeit und Notiz.** Die Zeile unten auf der Seite gibt dem gewählten Dokument eine Farbe und eine Notiz (siehe [Kapitel 9](#9-wichtigkeit-und-notizen)).
 

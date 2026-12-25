@@ -212,7 +212,7 @@ Il riquadro **Risorse usate da DocIndexer** mostra CPU e RAM usate dal programma
 
 **Il testo estratto**, in basso a sinistra, è il testo della pagina trovata, con le parole evidenziate; segue l'occorrenza mostrata nell'anteprima.
 
-**L'anteprima**, in basso a destra, mostra la pagina vera del documento con le occorrenze riquadrate: le frecce cambiano pagina, **−**, **Adatta** e **+** cambiano lo zoom (la rotellina scorre la pagina), **◀ Occorrenza** e **Occorrenza ▶** saltano da un risultato all'altro, **Apri originale** (o doppio clic sul risultato) apre il file con il suo programma. Per i documenti Office l'anteprima viene preparata con Office e può richiedere qualche secondo.
+**L'anteprima**, in basso a destra, mostra la pagina vera del documento con le occorrenze riquadrate: le frecce cambiano pagina, **−**, **Adatta** e **+** cambiano lo zoom (la rotellina scorre la pagina), **◀** e **▶** (**Occorrenze**) saltano da un risultato all'altro, **Apri originale** (o doppio clic sul risultato) apre il file con il suo programma. Per i documenti Office l'anteprima viene preparata con Office e può richiedere qualche secondo.
 
 **Importanza e nota.** La riga in fondo alla pagina assegna al documento scelto un colore e una nota (vedi [capitolo 9](#9-importanza-e-note)).
 

@@ -212,7 +212,7 @@ El recuadro **Recursos usados por DocIndexer** muestra la CPU y la RAM que usa e
 
 **El texto extraído**, abajo a la izquierda, es el texto de la página encontrada, con las palabras resaltadas; sigue la coincidencia que se muestra en la vista previa.
 
-**La vista previa**, abajo a la derecha, muestra la página real del documento con las coincidencias enmarcadas: las flechas cambian de página, **−**, **Ajustar** y **+** cambian el zoom (la rueda del ratón desplaza la página), **◀ Coincidencia** y **Coincidencia ▶** saltan de un resultado a otro, **Abrir original** (o un doble clic en el resultado) abre el archivo con su programa. En los documentos de Office la vista previa se prepara con Office y puede tardar unos segundos.
+**La vista previa**, abajo a la derecha, muestra la página real del documento con las coincidencias enmarcadas: las flechas cambian de página, **−**, **Ajustar** y **+** cambian el zoom (la rueda del ratón desplaza la página), **◀** y **▶** (**Coincidencias**) saltan de un resultado a otro, **Abrir original** (o un doble clic en el resultado) abre el archivo con su programa. En los documentos de Office la vista previa se prepara con Office y puede tardar unos segundos.
 
 **Importancia y nota.** La fila al final de la página da al documento elegido un color y una nota (véase el [capítulo 9](#9-importancia-y-notas)).
 
