@@ -22,42 +22,137 @@ from .i18n import tr
 
 PATTERNS_FILE = DATA_DIR / "regex_patterns.json"   # pattern pronti dell'utente (modificabili)
 
-# (nome, regex, esempio) — i nomi passano da tr() quando sono mostrati
+# (nome, regex, esempio) — i nomi passano da tr() quando sono mostrati.
+# La ricerca ignora maiuscole/minuscole: dove contano (targhe, documenti, Bitcoin) si usa (?-i:...).
+# I (?<!...) e (?!...) ai bordi evitano di trovare un pezzo di un numero o di un codice più lungo; \xa0 è lo
+# spazio unificatore, frequente nei PDF e nei documenti Word. Niente gruppi numerati o \1: i pattern si
+# possono unire in OR nell'editor. Ogni pattern ha esempi giusti e sbagliati in tests/test_regexlib.py.
 PATTERNS: list[tuple[str, str, str]] = [
-    ("Indirizzo e-mail", r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}", "mario.rossi@example.com"),
-    ("Telefono italiano", r"(?:\+39[ .]?)?(?:3\d{2}|0\d{1,3})[ .-]?\d{3,4}[ .-]?\d{3,4}", "+39 333 123 4567"),
-    ("Telefono internazionale", r"\+\d{1,3}[ .-]?\(?\d{1,4}\)?(?:[ .-]?\d{2,4}){2,4}", "+90 532 123 45 67"),
-    ("IBAN", r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b", "IT60 X054 2811 1010 0000 0123 456"),
-    ("Codice fiscale", r"\b[A-Z]{6}\d{2}[A-EHLMPR-T]\d{2}[A-Z]\d{3}[A-Z]\b", "RSSMRA80A01H501U"),
-    ("Partita IVA", r"\b(?:IT ?)?\d{11}\b", "IT01234567890"),
-    ("Targa italiana", r"\b[A-Z]{2} ?\d{3} ?[A-Z]{2}\b", "AB 123 CD"),
-    ("Indirizzo IP (v4)", r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b", "192.168.1.10"),
-    ("Indirizzo web (URL)", r"https?://[^\s<>\"']+|www\.[^\s<>\"']+", "https://www.osintinfo.net"),
-    ("Data (gg/mm/aaaa)", r"\b(?:0?[1-9]|[12]\d|3[01])[/.-](?:0?[1-9]|1[0-2])[/.-](?:\d{4}|\d{2})\b", "02/03/2026"),
-    ("Data (aaaa-mm-gg)", r"\b\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b", "2026-03-02"),
-    ("Ora (hh:mm)", r"\b(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b", "17:24:01"),
-    ("Carta di credito", r"\b(?:\d{4}[ -]?){3}\d{4}\b", "4111 1111 1111 1111"),
-    ("Importo in euro", r"(?:€ ?\d[\d.]*(?:,\d{2})?|(?<![\d.])\d[\d.]*(?:,\d{2})? ?(?:€|euro|EUR))", "€ 1.250,00"),
-    ("Indirizzo Bitcoin", r"\b(?:bc1[a-z0-9]{25,59}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b",
+    ("Indirizzo e-mail",
+     r"(?<![\w+-])(?<!\w\.)\w+(?:(?:\.|[+-]+)\w+)*@(?!\dx\.)[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}",
+     "mario.rossi@example.com"),
+    # cellulari: 3xx + 7 cifre (o 6 se c'è il +39); fissi: 02, 06 o prefisso di 3-4 cifre
+    ("Telefono italiano",
+     r"(?<![\w+])(?<!\d[.,-])(?<!\+\d\d[ \xa0.-])(?<!\+\d\d\d[ \xa0.-])"
+     r"(?:(?:\+|00)39\)?[ \xa0.-]?3\d{2}[ \xa0./-]?\d{3}[ \xa0.-]?\d{3}"
+     r"|(?:(?:\+|00)39\)?[ \xa0.-]?)?(?:"
+     r"3\d{2}[ \xa0./-]?(?:\d{7}|\d{3}[ \xa0.-]\d{4}|\d{4}[ \xa0.-]\d{3}|\d{2}[ \xa0.-]\d{5}"
+     r"|\d{3}[ \xa0.-]\d{2}[ \xa0.-]\d{2}|\d{2}[ \xa0.-]\d{2}[ \xa0.-]\d{3})"
+     r"|0[1-9]\d{7,8}"
+     r"|(?:\(0\d{1,3}\)[ \xa0./-]?|0(?:[26]|[1-9]\d{1,2})[ \xa0./-])"
+     r"(?:\d{5,8}|\d{3,4}[ \xa0.-]\d{3,4}|\d{2}[ \xa0.-]\d{3}[ \xa0.-]\d{3}|\d{3}[ \xa0.-]\d{2}[ \xa0.-]\d{2}"
+     r"|\d{2}(?:[ \xa0.-]\d{2}){3}|\d{2}[ \xa0.-]\d{2}[ \xa0.-]\d{2,3})))"
+     r"(?!\w|[.,:-]\d)",
+     "+39 333 123 4567"),
+    ("Telefono internazionale",
+     r"(?<![\w+])\+[1-9](?:\)?[ \xa0./-]?\(?\d){7,14}(?!\w|,\d)", "+90 532 123 45 67"),
+    # IT e SM con la loro struttura (anche "IT 60 X 05428 11101 000000123456"), poi gli altri paesi
+    ("IBAN",
+     r"\b(?:(?:IT|SM)[ \xa0]?\d{2}[ \xa0]?[A-Z][ \xa0]?(?:\d[ \xa0]?){10}(?:[A-Z0-9][ \xa0]?){11}[A-Z0-9]"
+     r"|(?:A[DELTZ]|B[AEGHRY]|C[HRYZ]|D[EKO]|E[EGS]|F[IOR]|G[BEILRT]|H[RU]|I[ELQS]|JO|K[WZ]|L[BCITUVY]"
+     r"|M[CDEKNRTU]|N[ILO]|OM|P[KLST]|QA|R[OSU]|S[ACDEIKOTV]|T[LNR]|UA|V[AG]|XK)\d{2}"
+     r"(?:[A-Z0-9]{11,30}|[ \xa0][A-Z0-9]{4}(?:[ \xa0](?=[A-Z]{0,3}\d)[A-Z0-9]{4}){1,6}"
+     r"(?:[ \xa0](?=[A-Z]{0,2}\d)[A-Z0-9]{1,3})?))\b",
+     "IT60 X054 2811 1010 0000 0123 456"),
+    # giorno 01-31 (donne 41-71); le lettere LMNPQRSTUV al posto delle cifre sono l'omocodia
+    ("Codice fiscale",
+     r"\b(?=[A-Z]*\d)[A-Z]{6}[\dLMNP-V]{2}[A-EHLMPR-T][0-7LMNP-T][\dLMNP-V][A-MZ][\dLMNP-V]{3}[A-Z]\b",
+     "RSSMRA80A01H501U"),
+    # le cifre 8-10 sono il codice della provincia: 001-100, 120, 121, 888, 999
+    ("Partita IVA",
+     r"(?<![\w+])(?<!\d[.,])(?:IT[ \xa0-]?)?(?!0{7})\d{7}(?:0(?!00)\d{2}|100|12[01]|888|999)\d(?!\w|[.,]\d)",
+     "IT01234560017"),
+    ("Targa italiana",
+     r"\b(?:(?-i:[A-HJ-NPR-TV-Z]{2}[ \xa0-]?\d{3}[ \xa0-]?[A-HJ-NPR-TV-Z]{2})"
+     r"|[A-HJ-NPR-TV-Z]{2}\d{3}[A-HJ-NPR-TV-Z]{2})\b",
+     "AB 123 CD"),
+    ("Indirizzo IP (v4)",
+     r"(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?!\w|\.\d)",
+     "192.168.1.10"),
+    # la punteggiatura finale e la parentesi che chiude la frase non fanno parte dell'indirizzo
+    ("Indirizzo web (URL)",
+     r"(?<!\w)(?:https?://|www\.)(?:[^\s<>\"'()]|\([^\s<>\"'()]*\))*"
+     r"(?:\([^\s<>\"'()]*\)|[^\s<>\"'().,;:!?\[\]{}»”’])",
+     "https://www.osintinfo.net"),
+    # lo stesso separatore tra giorno, mese e anno
+    ("Data (gg/mm/aaaa)",
+     r"(?<![^\W_])(?<!\d[/.])(?<!\b\d-)(?<!\b\d\d-)(?=\d+(?:/\d+/|\.\d+\.|-\d+-)\d)"
+     r"(?:0?[1-9]|[12]\d|3[01])[/.-](?:0?[1-9]|1[0-2])[/.-]"
+     r"(?:[12]\d{3}(?![^\W_])|\d{2}(?![^\W_]|[/.]\d|-\d{1,3}(?![\d/.])))",
+     "02/03/2026"),
+    ("Data (aaaa-mm-gg)", r"(?<!\d)[12]\d{3}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)", "2026-03-02"),
+    ("Ora (hh:mm)",
+     r"(?:(?<![^\W_])|(?<=\dT))(?<!\d:)(?<!\b[\da-f]{2}:)(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?!\d|:\w)",
+     "17:24:01"),
+    # Visa, Mastercard, Maestro (16 cifre) e American Express (15)
+    ("Carta di credito",
+     r"(?<!\w)(?<!\d[.,])(?<!\d{4}[ \xa0-])(?:(?:4\d{3}|5[0-8]\d{2}|6\d{3}|2[2-7]\d{2})(?:[ \xa0-]?\d{4}){3}"
+     r"|3[47]\d{2}[ \xa0-]?\d{6}[ \xa0-]?\d{5})(?!\w|[ \xa0-]\d{4}(?!\d))",
+     "4111 1111 1111 1111"),
+    ("Importo in euro",
+     r"(?:(?:€|\b(?:euro|EUR)\b)[ \xa0]?\d+(?:[.,]\d+)*"
+     r"|(?<!\w)(?<!\d[.,])\d+(?:[.,]\d+)*[ \xa0]?(?:€|(?:euro|EUR)\b))",
+     "€ 1.250,00"),
+    ("Indirizzo Bitcoin",
+     r"\b(?:bc1[ac-hj-np-z02-9]{39}(?:[ac-hj-np-z02-9]{20})?"
+     r"|(?-i:(?=[a-z1-9]*[A-Z])(?=[A-Z1-9]*[a-z])[13][a-km-zA-HJ-NP-Z1-9]{25,34}))\b",
      "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"),
-    ("IMEI", r"\b\d{15}\b", "356938035643809"),
-    ("Passaporto / documento", r"\b[A-Z]{1,2}\d{6,9}\b", "YA1234567"),
-    ("Coordinate GPS", r"-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}", "41.9028, 12.4964"),
-    ("Hashtag", r"#\w+", "#osint"),
-    ("Nome utente (@)", r"(?<!\w)@\w{2,}", "@utente"),
+    # le prime due cifre sono l'ente che assegna il codice; anche scritto 35-693803-564380-9
+    ("IMEI",
+     r"(?<!\w)(?<!\d[.,-])(?:01|3[0359]|4[459]|5[0-4]|86|9[189])"
+     r"(?:\d{13}|[ \xa0-]\d{6}[ \xa0-]\d{6}[ \xa0-]\d|\d{4}[ \xa0-]\d{2}[ \xa0-]\d{6}[ \xa0-]\d)(?!\w|[.,-]\d)",
+     "356938035643809"),
+    # passaporti e carte d'identità (AA 1234567), carta d'identità elettronica (CA12345AB)
+    ("Passaporto / documento",
+     r"\b(?-i:[A-Z]{2}[ \xa0]?\d{7}|[A-Z]{1,2}\d{6,9}|C[A-Z]\d{5}[A-Z]{2})\b", "YA1234567"),
+    # latitudine fino a 90, longitudine fino a 180
+    ("Coordinate GPS",
+     r"(?<![\w.])-?(?:90\.0{4,}|[1-8]?\d\.\d{4,})(?:°?[ \xa0]?[NS]\b)?°?\s*[,;]\s*"
+     r"-?(?:180\.0{4,}|(?:1[0-7]\d|[1-9]?\d)\.\d{4,})(?!\d|\.\d)",
+     "41.9028, 12.4964"),
+    # almeno una lettera; esclusi i colori (#ffd400), le ancore degli URL e le entità HTML (&#39;)
+    ("Hashtag",
+     r"(?<![\w&/#])#(?!(?=[a-f]*\d)(?:[\da-f]{6}|[\da-f]{3})\b)(?=\w*[^\W\d_])\w+", "#osint"),
+    ("Nome utente (@)", r"(?<!\w)(?<!\w[.+-])@\w{2,}(?:\.\w+)*", "@utente"),
 ]
 
 
-
-# Pattern predefiniti corretti: le versioni vecchie ripartivano da ogni carattere di una lunga fila di
-# puntini o cifre (indici, tabelle) e su quei testi impiegavano minuti. Il (?<!...) davanti fa provare
-# solo dall'inizio della fila; trovano le stesse cose. Si aggiornano anche nei pattern già salvati.
-FASTER = {
-    r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}":
-        r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}",
-    r"(?:€ ?\d[\d.]*(?:,\d{2})?|\d[\d.]*(?:,\d{2})? ?(?:€|euro|EUR))":
-        r"(?:€ ?\d[\d.]*(?:,\d{2})?|(?<![\d.])\d[\d.]*(?:,\d{2})? ?(?:€|euro|EUR))",
+# Regex predefinite delle versioni precedenti -> nome del pattern: chi le ha ancora nel proprio file dei
+# pattern (salvato alla prima modifica) riceve quella attuale; le regex cambiate dall'utente non si toccano.
+OLD_DEFAULTS: dict[str, str] = {
+    r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}": "Indirizzo e-mail",
+    r"(?:\+39[ .]?)?(?:3\d{2}|0\d{1,3})[ .-]?\d{3,4}[ .-]?\d{3,4}": "Telefono italiano",
+    r"\+\d{1,3}[ .-]?\(?\d{1,4}\)?(?:[ .-]?\d{2,4}){2,4}": "Telefono internazionale",
+    r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b": "IBAN",
+    r"\b[A-Z]{6}\d{2}[A-EHLMPR-T]\d{2}[A-Z]\d{3}[A-Z]\b": "Codice fiscale",
+    r"\b(?:IT ?)?\d{11}\b": "Partita IVA",
+    r"\b[A-Z]{2} ?\d{3} ?[A-Z]{2}\b": "Targa italiana",
+    r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b": "Indirizzo IP (v4)",
+    r"https?://[^\s<>\"']+|www\.[^\s<>\"']+": "Indirizzo web (URL)",
+    r"\b(?:0?[1-9]|[12]\d|3[01])[/.-](?:0?[1-9]|1[0-2])[/.-](?:\d{4}|\d{2})\b": "Data (gg/mm/aaaa)",
+    r"\b\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b": "Data (aaaa-mm-gg)",
+    r"\b(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b": "Ora (hh:mm)",
+    r"\b(?:\d{4}[ -]?){3}\d{4}\b": "Carta di credito",
+    r"(?:€ ?\d[\d.]*(?:,\d{2})?|(?<![\d.])\d[\d.]*(?:,\d{2})? ?(?:€|euro|EUR))": "Importo in euro",
+    r"\b(?:bc1[a-z0-9]{25,59}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b": "Indirizzo Bitcoin",
+    r"\b\d{15}\b": "IMEI",
+    r"\b[A-Z]{1,2}\d{6,9}\b": "Passaporto / documento",
+    r"-?\d{1,2}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}": "Coordinate GPS",
+    r"#\w+": "Hashtag",
+    r"(?<!\w)@\w{2,}": "Nome utente (@)",
+    r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}": "Indirizzo e-mail",
+    r"(?:€ ?\d[\d.]*(?:,\d{2})?|\d[\d.]*(?:,\d{2})? ?(?:€|euro|EUR))": "Importo in euro",
 }
+_OLD_EXAMPLES = {"IT01234567890"}   # esempio della partita IVA senza un codice provincia valido
+
+
+def _update(p: dict) -> dict:
+    """Pattern salvato con una vecchia regex predefinita -> quella attuale (il nome resta quello salvato)."""
+    name = OLD_DEFAULTS.get(p["regex"])
+    for n, regex, example in PATTERNS:
+        if n == name:
+            return dict(p, regex=regex, example=example if p.get("example") in _OLD_EXAMPLES else p.get("example", ""))
+    return p
 
 
 def load_patterns() -> list[dict]:
@@ -65,8 +160,7 @@ def load_patterns() -> list[dict]:
     Ogni pattern è {"name", "regex", "example"}; i nomi dei predefiniti si traducono con tr()."""
     try:
         data = json.loads(PATTERNS_FILE.read_text(encoding="utf-8"))
-        return [dict(p, regex=FASTER.get(p["regex"], p["regex"]))
-                for p in data if isinstance(p, dict) and p.get("name") and p.get("regex")]
+        return [_update(p) for p in data if isinstance(p, dict) and p.get("name") and p.get("regex")]
     except (OSError, ValueError):
         return default_patterns()
 
@@ -165,7 +259,7 @@ _EXPLAIN = [
     (r"\d", "cifra"), (r"\D", "non cifra"), (r"\w", "lettera/cifra"), (r"\W", "non lettera"),
     (r"\s", "spazio"), (r"\S", "non spazio"), (r"\b", "confine di parola"), (r"\.", "punto"),
     (r"\+", "segno +"), (r"\-", "trattino"), (r"\(", "parentesi ("), (r"\)", "parentesi )"),
-    ("(?:", "gruppo:"), ("(?<!", "non preceduto da:"), ("(?<=", "preceduto da:"), ("(?=", "seguito da:"),
+    ("(?:", "gruppo:"), ("(?-i:", "gruppo:"), ("(?<!", "non preceduto da:"), ("(?<=", "preceduto da:"), ("(?=", "seguito da:"),
     ("(?!", "non seguito da:"), ("+", "una o più volte"), ("*", "zero o più volte"), ("?", "facoltativo"),
     ("|", "OPPURE"), (".", "qualsiasi carattere"), ("^", "inizio riga"), ("$", "fine riga"),
 ]
