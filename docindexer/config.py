@@ -184,7 +184,10 @@ class AppConfig:
     quick_hotkey: str = "ctrl+alt+d"
     # interface size in %, on top of the Windows display zoom (100 = same size as other Windows apps).
     # Replaces the old "ui_scale", which cancelled the Windows zoom and made text tiny on 4K screens.
+    # It is the size for the screens without one of their own in screen_zoom.
     ui_zoom: int = 100
+    # interface size in % of each monitor, set with Ctrl +/- on it: {key of the monitor (see dpi.py): %}
+    screen_zoom: dict = field(default_factory=dict)
     # search page: panes ("raw" text, "preview") moved to a window of their own, and where that window is:
     # {"raw": {"open": true, "w", "h": logical size, "x", "y": desktop pixels, "zoomed": false}}
     search_panes: dict = field(default_factory=dict)

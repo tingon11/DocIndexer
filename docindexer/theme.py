@@ -586,44 +586,112 @@ def text_scale_factor() -> float:
 ZOOM_MIN, ZOOM_MAX = 50, 300
 
 
-def zoom_factor(percent: int) -> float:
-    """User zoom (config ui_zoom, %) x Windows text size; the Windows display zoom (DPI) comes on top."""
-    return max(ZOOM_MIN, min(ZOOM_MAX, int(percent or 100))) / 100.0 * text_scale_factor()
+def _set_text_scale() -> None:
+    """Windows "Text size" for the whole program; Windows zoom and user zoom are per window (see dpi.py)."""
+    f = text_scale_factor()
+    tracker = ctk.ScalingTracker
+    if (tracker.widget_scaling, tracker.window_scaling) != (f, f):
+        ctk.set_widget_scaling(f)
+        ctk.set_window_scaling(f)
 
 
-def set_ui_zoom(percent: int) -> None:
-    """Change the zoom of a running interface. CTk widgets rescale themselves and the callback
-    registered by apply_ui_scale() updates `tk scaling` and the tables; plain tk widgets sized in
-    pixels and point fonts already in use only follow when they are created again, so the caller
-    rebuilds its pages afterwards."""
-    f = zoom_factor(percent)
-    ctk.set_widget_scaling(f)
-    ctk.set_window_scaling(f)
+def zoom_changes(window, cfg) -> bool:
+    """True if the zooms in cfg give this window another size than the one it has."""
+    from . import dpi
+
+    s = dpi.screen_of(window)
+    key = s.key if s is not None else ""
+    return dpi.zoom_in({"default": cfg.ui_zoom, "screens": cfg.screen_zoom}, key) != dpi.zoom_in(dpi._zooms, key)
 
 
-def apply_ui_scale(window, percent: int) -> None:
+_applying = False
+
+
+def set_ui_zoom(cfg) -> None:
+    """Change the zoom of a running interface: every window takes the one of its screen. CTk widgets
+    rescale themselves and the callback registered by apply_ui_scale() updates `tk scaling` and the
+    tables; plain tk widgets sized in pixels and point fonts already in use only follow when they are
+    created again, so the caller rebuilds its pages afterwards."""
+    from . import dpi
+
+    global _applying
+    dpi.set_zooms(cfg.ui_zoom, cfg.screen_zoom)
+    tracker = ctk.ScalingTracker
+    _applying = True
+    try:
+        _set_text_scale()
+        for window in list(tracker.window_widgets_dict):
+            if not window.winfo_exists():
+                continue
+            now = tracker.get_window_dpi_scaling(window)
+            if now != tracker.window_dpi_scaling_dict.get(window):
+                tracker.window_dpi_scaling_dict[window] = now
+                window.block_update_dimensions_event()
+                tracker.update_scaling_callbacks_for_window(window)
+                window.unblock_update_dimensions_event()
+    finally:
+        _applying = False
+
+
+def on_scale(window, fn) -> None:
+    """fn() after the size of a window's interface has changed (another screen, another zoom), for what
+    CustomTkinter does not rescale."""
+    last = {"s": scaling(window), "job": None}
+
+    def run():
+        last["job"] = None
+        if window.winfo_exists():
+            fn()
+
+    def changed(widget_scaling, _window_scaling):
+        if abs(widget_scaling - last["s"]) > 1e-6:
+            last["s"] = widget_scaling
+            if last["job"] is not None:
+                window.after_cancel(last["job"])
+            last["job"] = window.after(300, run)
+
+    ctk.ScalingTracker.add_window(changed, window)
+
+
+def font_px(widget, points: float) -> int:
+    """Font size for plain tk widgets, following the window they are in: negative = pixels. A size in points
+    would follow the main window, which can be on a screen with another zoom."""
+    return -max(1, round(points * 96 / 72 * (scaling(widget) or 1.0)))
+
+
+def table_style(widget) -> str:
+    """ttk style of the tables outside the main window, sized for the window they are in."""
+    s = scaling(widget) or 1.0
+    name = f"S{round(s * 100)}.Treeview"
+    style = ttk.Style(widget)
+    style.configure(name, rowheight=int(27 * s), font=(ui_font(), font_px(widget, 10)))
+    style.configure(name + ".Heading", padding=(px(widget, 8), px(widget, 6)),
+                    font=(mono_font(), font_px(widget, 9), "bold"))
+    return name
+
+
+def apply_ui_scale(window, cfg) -> None:
     """Interface size on top of the Windows display zoom (100 = same size as other Windows apps).
 
-    CustomTkinter already makes the process per-monitor DPI aware and multiplies every size by
-    the monitor's DPI factor; `percent` is an extra user zoom applied on top of it. Plain tk/ttk
+    CustomTkinter already makes the process per-monitor DPI aware and multiplies every size by the
+    factor of the screen the window is on: Windows zoom x the user zoom of that screen (dpi.py). Plain tk/ttk
     widgets (tables, lists, text boxes) size their point fonts with `tk scaling`, which is kept
     in step with the same factor, also when the window moves to a monitor with another zoom.
-    The Windows "Text size" accessibility setting is multiplied in as well (see zoom_factor).
+    The Windows "Text size" accessibility setting is multiplied in as well (see _set_text_scale).
     Call it before creating the widgets.
     """
     from . import dpi as _dpi
 
     _dpi.patch_customtkinter()
     tracker = ctk.ScalingTracker
-    f = zoom_factor(percent)
+    _dpi.set_zooms(cfg.ui_zoom, cfg.screen_zoom)
     try:
         # the same DPI for CTk and tk: the tracker cached its value when the window was created
         dpi = tracker.window_dpi_scaling_dict[window] = tracker.get_window_dpi_scaling(window) or 1.0
     except Exception:  # noqa: BLE001
         dpi = tracker.window_dpi_scaling_dict.get(window, 1.0)
-    ctk.set_widget_scaling(f)
-    ctk.set_window_scaling(f)
-    _set_tk_scaling(window, dpi * f)
+    _set_text_scale()
+    _set_tk_scaling(window, scaling(window))
     last = {"dpi": dpi}
 
     def _on_dpi_change(widget_scaling, _window_scaling):
@@ -633,7 +701,7 @@ def apply_ui_scale(window, percent: int) -> None:
         if now != last["dpi"]:
             last["dpi"] = now
             hook = getattr(window, "dpi_changed", None)
-            if hook is not None:
+            if hook is not None and not _applying:
                 hook()           # existing tk widgets keep their old fonts: the window rebuilds its pages
         try:
             style_tables(window)
@@ -697,9 +765,9 @@ def place_window(window, width: float | None = None, height: float | None = None
 
 
 def _work_area(window) -> tuple[int, int, int, int]:
-    from . import frameless
+    from . import dpi, frameless
 
-    return (frameless.work_area(window)
+    return (frameless.work_area(window, dpi.followed_monitor(window))
             or (0, 0, window.winfo_screenwidth(), window.winfo_screenheight() - int(48 * window_scaling(window))))
 
 
