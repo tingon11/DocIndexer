@@ -212,7 +212,7 @@ def attach_tree_tooltip(tree: ttk.Treeview, text_for=None):
         tip.wm_overrideredirect(True)
         tip.attributes("-topmost", True)
         tk.Label(tip, text=text, bg=theme.PANEL_3, fg=theme.TEXT, relief="solid", bd=1, padx=6, pady=3,
-                 font=(theme.ui_font(), 10), wraplength=theme.px(tree, 700), justify="left").pack()
+                 font=(theme.ui_font(), theme.font_px(tree, 10)), wraplength=theme.px(tree, 700), justify="left").pack()
         tip.geometry(f"+{e.x_root + 14}+{e.y_root + 18}")
         state["tip"], state["key"] = tip, key
 
@@ -236,7 +236,7 @@ def attach_tooltip(widget, text: str):
         tip.wm_overrideredirect(True)
         tip.attributes("-topmost", True)
         tk.Label(tip, text=text, bg=theme.PANEL_3, fg=theme.TEXT, relief="solid", bd=1, padx=6, pady=3,
-                 font=(theme.ui_font(), 10), wraplength=theme.px(widget, 700), justify="left").pack()
+                 font=(theme.ui_font(), theme.font_px(widget, 10)), wraplength=theme.px(widget, 700), justify="left").pack()
         tip.geometry(f"+{e.x_root + 14}+{e.y_root + 18}")
 
     widget.bind("<Enter>", show, add="+")
@@ -272,11 +272,19 @@ class PaneWindow(ctk.CTkToplevel):
         if not hidden:
             self.deiconify()
         self.after(60, self._settle, 100)
+        theme.on_scale(self, self._rescaled)
+        page.app.bind_zoom(self)
+
+    def _rescaled(self):
+        """On a screen with another zoom (or its zoom has changed): the pane is made again at that size."""
+        if self.page.windows.get(self.which) is self:
+            self.page.remake(self.which)
 
     def _restore(self, st: dict):
         """Where it was, inside the work area of the nearest monitor (the second one may be gone)."""
-        s = theme.window_scaling(self) or 1.0
         w, h, x, y = (int(st[k]) for k in ("w", "h", "x", "y"))
+        dpi.follow_at(self, x, y, w, h)
+        s = theme.window_scaling(self) or 1.0
         area = frameless.work_area_at(x, y, w * s, h * s) or theme._work_area(self)
         ax, ay, aw, ah = area
         w, h = int(min(w, aw / s)), int(min(h, ah / s))
@@ -1303,7 +1311,7 @@ class InfoText(tk.Text):
 
     def __init__(self, master):
         super().__init__(master, height=2, wrap="word", bd=0, highlightthickness=0, bg=theme.PANEL,
-                         fg=theme.TEXT_SOFT, font=(theme.ui_font(), 10), cursor="arrow", padx=2, pady=2, takefocus=0)
+                         fg=theme.TEXT_SOFT, font=(theme.ui_font(), theme.font_px(master, 10)), cursor="arrow", padx=2, pady=2, takefocus=0)
         self._text = ""
         self.bind("<Key>", lambda e: "break")
         self.bind("<Configure>", lambda e: self._fit())
@@ -1938,6 +1946,10 @@ class SearchPage(ctk.CTkFrame):
         self._move(which, self.hpane, False)
         win.destroy()
         self.app.save_config()
+
+    def remake(self, which: str):
+        """A detached pane at the new size of its window."""
+        self._move(which, self.windows[which].body, True)
 
     def _move(self, which: str, master, detached: bool):
         """Tk cannot move a widget to another window: the pane is made again there with the same content."""
@@ -3263,6 +3275,8 @@ class SettingsPage(ctk.CTkFrame):
                      "quick_hotkey": tk.StringVar(value=cfg.quick_hotkey)}
         for key, _label in self.NUMBERS:
             self.vars[key] = tk.StringVar(value=str(getattr(cfg, key)))
+        self._zoom = app.zoom_of(app)                  # la dimensione è quella dello schermo della finestra
+        self.vars["ui_zoom"].set(str(self._zoom))
         self.autostart = tk.BooleanVar(value=daemon_ui.autostart_enabled())   # stato reale di Windows
         self.exif = tk.BooleanVar(value=cfg.exif_enabled)
         self.mods = {k: tk.BooleanVar(value=getattr(cfg, k)) for k, _l in self.MODULES}
@@ -3367,6 +3381,10 @@ class SettingsPage(ctk.CTkFrame):
         for key, label in self.NUMBERS[:-1]:
             field(label, key)
             if key == "ui_zoom":
+                ctk.CTkLabel(form, text=tr("Ogni schermo ha la sua dimensione: qui e con Ctrl si cambia quella dello schermo in cui si trova la finestra."),
+                             text_color=theme.TEXT_DIM, wraplength=760, justify="left").grid(
+                    row=r, column=0, columnspan=3, sticky="w")
+                r += 1
                 ctk.CTkLabel(form, text=tr("Ctrl e + / Ctrl e − (o Ctrl + rotellina del mouse) cambiano la dimensione al volo, Ctrl+0 torna a 100. Segue anche le Dimensioni testo di Windows (Accessibilità)."),
                              text_color=theme.TEXT_DIM, wraplength=760, justify="left").grid(
                     row=r, column=0, columnspan=3, sticky="w", pady=(0, 6))
@@ -3481,6 +3499,10 @@ class SettingsPage(ctk.CTkFrame):
         cfg.exclude_ext = self.exc.get()
         cfg.exclude_dirs = self.dirs.get()
         cfg.exclude_paths = self.excluded.get()
+        zoom = nums.pop("ui_zoom")              # dello schermo in cui si trova la finestra
+        if zoom != self._zoom:
+            self.app.set_screen_zoom(self.app, zoom)
+            self._zoom = self.app.zoom_of(self.app)
         for k, v in nums.items():
             setattr(cfg, k, max(1, v))
         cfg.cpu_limit, cfg.cpu_limit_idle = min(cfg.cpu_limit, 100), min(cfg.cpu_limit_idle, 100)
@@ -3498,7 +3520,7 @@ class SettingsPage(ctk.CTkFrame):
 
     def save(self):
         old_db = self.app.cfg.db_path
-        old_scale = self.app.cfg.ui_zoom
+        old_scale = self._zoom
         old_hotkey = self.app.cfg.quick_hotkey
         try:
             default_model = self.vars["ocr_model"].get().strip() or ocr.DEFAULT_MODEL
@@ -3528,7 +3550,7 @@ class SettingsPage(ctk.CTkFrame):
             self.app.indexer.settings_changed()
         self.app.pages["search"].refresh_folders()
         messagebox.showinfo(tr("Impostazioni"), tr("Impostazioni salvate."))
-        if self.app.cfg.ui_zoom != old_scale:
+        if self._zoom != old_scale:
             self.app.after(50, self.app.apply_zoom)      # new interface size right away
         return True
 
@@ -3601,7 +3623,9 @@ class App(ctk.CTk):
         super().__init__()
         hide_until_ready(self)                         # niente lampo della barra bianca all'apertura
         self._zoom_job = None
-        theme.apply_ui_scale(self, self.cfg.ui_zoom)   # Windows zoom x user zoom
+        self._zoom_again = False           # Ctrl+0 riapplica sempre (es. Dimensioni testo di Windows cambiate)
+        self._rebuild = False              # le pagine vanno rifatte: finestra su uno schermo con un altro zoom
+        theme.apply_ui_scale(self, self.cfg)           # Windows zoom x zoom of the screen
         self.title(tr("DocIndexer - Indicizzatore documenti"))
         theme.set_icon(self)
         theme.place_window(self, 1280, 800, min_size=(1000, 640))   # never larger than the screen
@@ -3641,9 +3665,9 @@ class App(ctk.CTk):
             self.withdraw()               # avvio automatico: solo l'icona vicino all'orologio
         self._open_db()
         self._build()
-        self._bind_zoom()
-        low = " - WARNING: ui_zoom below 80" if int(self.cfg.ui_zoom or 100) < 80 else ""
-        self.after(1500, lambda: dpi.log(self, "start" + low, self.cfg.ui_zoom))
+        self.bind_zoom(self)
+        low = " - WARNING: ui_zoom below 80" if self.zoom_of(self) < 80 else ""
+        self.after(1500, lambda: dpi.log(self, "start" + low, self.zoom_of(self)))
         self.after(100, self._pump)
         # niente barra di Windows (c'è l'intestazione del tema); poi si apre ingrandita nell'area di lavoro
         if not background:
@@ -3781,20 +3805,34 @@ class App(ctk.CTk):
             self.tray.start()
 
     # ---------------------------------------------------------------- zoom
-    def _bind_zoom(self):
+    def zoom_of(self, window) -> int:
+        """Interface size (%) of the screen a window is on."""
+        return dpi.zoom_in({"default": self.cfg.ui_zoom, "screens": self.cfg.screen_zoom}, dpi.screen_key(window))
+
+    def set_screen_zoom(self, window, percent: int):
+        """Sets the size for the screen a window is on (all screens, if Windows does not tell which)."""
+        percent, key = max(theme.ZOOM_MIN, min(theme.ZOOM_MAX, int(percent))), dpi.screen_key(window)
+        if key:
+            self.cfg.screen_zoom.pop(key, None)          # last one set = last in the list
+            self.cfg.screen_zoom[key] = percent
+        else:
+            self.cfg.ui_zoom = percent
+
+    def bind_zoom(self, window):
         """Ctrl + / Ctrl - / Ctrl+0 and Ctrl + mouse wheel change the interface size, like a browser.
-        Bound on the main window's tag, so every widget inside it gets them (not the other windows)."""
+        Bound on the tag of a window (the main one, or a detached pane), so every widget inside it gets them;
+        the size changes on the screen that window is on."""
         keys = (("<Control-plus>", 1), ("<Control-equal>", 1), ("<Control-KP_Add>", 1),
                 ("<Control-minus>", -1), ("<Control-KP_Subtract>", -1),
                 ("<Control-Key-0>", 0), ("<Control-KP_0>", 0), ("<Control-KP_Insert>", 0))
         for seq, step in keys:
             try:
-                self.bind(seq, lambda e, d=step: self.zoom_step(d), add="+")
+                window.bind(seq, lambda e, d=step: self.zoom_step(d, window), add="+")
             except tk.TclError:
                 pass                                  # keysym unknown on this keyboard layout
-        self.bind("<Control-MouseWheel>", self._zoom_wheel, add="+")
+        window.bind("<Control-MouseWheel>", lambda e=None: self._zoom_wheel(e, window), add="+")
 
-    def _zoom_wheel(self, e=None):
+    def _zoom_wheel(self, e, window):
         if e is None or not e.delta:
             return None
         if sys.platform == "win32":
@@ -3803,19 +3841,22 @@ class App(ctk.CTk):
             # the key must really be down: touchpad pinches also arrive as Ctrl + wheel
             if not ctypes.windll.user32.GetAsyncKeyState(0x11) & 0x8000:
                 return None
-        return self.zoom_step(1 if e.delta > 0 else -1)
+        return self.zoom_step(1 if e.delta > 0 else -1, window)
 
     def dpi_changed(self):
-        """Windows zoom changed, or the window moved to a monitor with another one: CTk rescales itself,
+        """Windows zoom changed, or the window moved to a screen with another zoom (Windows' or ours): CTk rescales itself,
         but existing tables, lists and drawings do not, so the pages are rebuilt as for a zoom change."""
-        self.after(200, lambda: dpi.log(self, "display DPI changed", self.cfg.ui_zoom))
+        self.after(200, lambda: dpi.log(self, "display DPI or zoom changed", self.zoom_of(self)))
+        self._rebuild = True
         if self._zoom_job is not None:
             self.after_cancel(self._zoom_job)
         self._zoom_job = self.after(350, self.apply_zoom)
 
-    def zoom_step(self, step: int):
-        """step +1 / -1 = 10 % larger / smaller (50-300 %), 0 = back to 100 %. Saved in config.json."""
-        cur = int(self.cfg.ui_zoom or 100)
+    def zoom_step(self, step: int, window=None):
+        """step +1 / -1 = 10 % larger / smaller (50-300 %), 0 = back to 100 %, on the screen the window is on.
+        Saved in config.json."""
+        window = window or self
+        cur = self.zoom_of(window)
         new = 100 if step == 0 else max(theme.ZOOM_MIN, min(theme.ZOOM_MAX, int(round(cur / 10.0)) * 10 + 10 * step))
         if new == cur and step != 0:       # Ctrl+0 always re-applies (e.g. new Windows text size)
             return "break"
@@ -3824,7 +3865,7 @@ class App(ctk.CTk):
             # the pages are rebuilt at the new size: unsaved settings would be lost
             messagebox.showinfo(tr("Impostazioni"), tr("Salva o annulla le modifiche alle impostazioni prima di cambiare la dimensione dell'interfaccia."))
             return "break"
-        self.cfg.ui_zoom = new
+        self.set_screen_zoom(window, new)
         self.save_config()
         try:
             self.status.configure(text=tr("Dimensione interfaccia {p}%", p=new))
@@ -3832,6 +3873,7 @@ class App(ctk.CTk):
             pass
         if self._zoom_job is not None:
             self.after_cancel(self._zoom_job)
+        self._zoom_again = self._zoom_again or (step == 0 and window is self)
         self._zoom_job = self.after(350, self.apply_zoom)   # several steps in a row: one rebuild
         return "break"
 
@@ -3860,20 +3902,24 @@ class App(ctk.CTk):
             pass
 
     def apply_zoom(self):
-        """Apply cfg.ui_zoom to the running window: rescale, then rebuild the pages (like a language
+        """Apply the zooms in cfg to the running windows: rescale, then rebuild the pages (like a language
         change) so tables, lists and drawings sized in pixels follow too. The search text is kept."""
         self._zoom_job = None
+        if not self._rebuild and theme.zoom_changes(self, self.cfg) is False and not self._zoom_again:
+            theme.set_ui_zoom(self.cfg)            # only the screen of a detached pane: it redraws itself
+            return
         settings = getattr(self, "pages", {}).get("settings")
         if settings is None or self._busy() or settings.dirty() or self.grab_current() is not None:
             # download running, unsaved settings or a dialog open: rebuilding now would lose them, try later
             self._zoom_job = self.after(2000, self.apply_zoom)
             return
+        self._rebuild = self._zoom_again = False
         snap = self._search_snapshot()
         zoomed = self.state() == "zoomed"
         for w in self.winfo_children():        # first: rescaling widgets about to be destroyed is slow
             if not isinstance(w, tk.Toplevel):
                 w.destroy()
-        theme.set_ui_zoom(self.cfg.ui_zoom)
+        theme.set_ui_zoom(self.cfg)
         style_treeview()
         self.fonts = theme.Fonts()
         self.h1 = self.fonts.page
@@ -3887,7 +3933,7 @@ class App(ctk.CTk):
             except tk.TclError:
                 pass
         try:
-            self.status.configure(text=tr("Dimensione interfaccia {p}%", p=self.cfg.ui_zoom))
+            self.status.configure(text=tr("Dimensione interfaccia {p}%", p=self.zoom_of(self)))
         except tk.TclError:
             pass
 
@@ -4489,8 +4535,9 @@ class App(ctk.CTk):
         if self.current == "monitor":
             self.pages["monitor"].refresh(s)
         text = tr("{total} file, {done} indicizzati", total=s["total"], done=s["done"])
-        if int(self.cfg.ui_zoom or 100) < 80:          # very small interface: always show the way back
-            text += "  ·  " + tr("Dimensione interfaccia {p}%", p=self.cfg.ui_zoom) + " (Ctrl+0 = 100%)"
+        zoom = self.zoom_of(self)
+        if zoom < 80:                                  # very small interface: always show the way back
+            text += "  ·  " + tr("Dimensione interfaccia {p}%", p=zoom) + " (Ctrl+0 = 100%)"
         self.status.configure(text=text)
         if self.tray:
             self.tray.update(self._tray_text(s))

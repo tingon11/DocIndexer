@@ -60,7 +60,9 @@ class QuickSearch(ctk.CTkToplevel):
         frame.pack(fill="both", expand=True, padx=14, pady=(6, 14))
         cols = (("name", tr("Nome"), 280), ("folder", tr("Cartella"), 300), ("page", tr("Pagina"), 90),
                 ("date", tr("Modificato"), 130))
-        self.tree = ttk.Treeview(frame, columns=[c[0] for c in cols], show="tree headings", selectmode="browse")
+        self.tree = ttk.Treeview(frame, columns=[c[0] for c in cols], show="tree headings", selectmode="browse",
+                                 style=theme.table_style(self))
+        theme.on_scale(self, self._rescale)
         self.tree.heading("#0", text=tr("Imp."), anchor="w")
         # Treeview widths are physical pixels: scale the logical widths like the rest of the UI
         self.tree.column("#0", width=theme.px(self.tree, 84), stretch=False)
@@ -86,6 +88,12 @@ class QuickSearch(ctk.CTkToplevel):
         self.tree.bind("<Double-1>", lambda e: self.open_file())
         theme.place_window(self, 900, 520, y_frac=0.12)   # logical units, fits any screen/zoom
         self.bring_up()
+
+    def _rescale(self):
+        """Window on a screen with another zoom: the table follows."""
+        self.tree.configure(style=theme.table_style(self))
+        for key, width in (("#0", 84), ("name", 280), ("folder", 300), ("page", 90), ("date", 130)):
+            self.tree.column(key, width=theme.px(self.tree, width))
 
     def _hint(self) -> str:
         return tr("Invio apre il file · Ctrl+Invio apre la ricerca in DocIndexer · Alt+Invio mostra nella cartella · "

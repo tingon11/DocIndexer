@@ -83,16 +83,18 @@ def _hwnd(root):
     return user32.GetParent(root.winfo_id()) or root.winfo_id()
 
 
-def work_area(root) -> tuple[int, int, int, int] | None:
-    """(x, y, width, height) in pixels of the monitor the window is on, without the taskbar; None if unknown."""
+def work_area(root, monitor=None) -> tuple[int, int, int, int] | None:
+    """(x, y, width, height) in pixels of the monitor the window is on, without the taskbar; None if unknown.
+    monitor: handle of that monitor, when already known."""
     if not IS_WINDOWS:
         return None
     try:
         info = MONITORINFO()
         info.cbSize = ctypes.sizeof(MONITORINFO)
-        mon = user32.MonitorFromWindow(_hwnd(root), MONITOR_DEFAULTTONEAREST)
-        if not mon or not user32.GetMonitorInfoW(mon, ctypes.byref(info)):
-            return None
+        if not monitor or not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            mon = user32.MonitorFromWindow(_hwnd(root), MONITOR_DEFAULTTONEAREST)
+            if not mon or not user32.GetMonitorInfoW(mon, ctypes.byref(info)):
+                return None
         r = info.rcWork
         return (r.left, r.top, r.right - r.left, r.bottom - r.top) if r.right > r.left and r.bottom > r.top else None
     except Exception:  # noqa: BLE001

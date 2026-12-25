@@ -203,21 +203,31 @@ class ManualWindow(ctk.CTkToplevel):
         self.bind("<F3>", lambda _e: self.find_next(1))
         self.bind("<Shift-F3>", lambda _e: self.find_next(-1))
         self.load(path)
+        theme.on_scale(self, self._rescale)
         self.after(60, self._raise)
 
     # ------------------------------------------------------------------ aspetto
     def _fonts(self) -> None:
         ui, mono = theme.ui_font(), theme.mono_font()
-        self.f_body = tkfont.Font(family=ui, size=11)
-        self.f_bold = tkfont.Font(family=ui, size=11, weight="bold")
-        self.f_italic = tkfont.Font(family=ui, size=11, slant="italic")
-        self.f_bi = tkfont.Font(family=ui, size=11, weight="bold", slant="italic")
-        self.f_code = tkfont.Font(family=mono, size=10)
-        self.f_h1 = tkfont.Font(family=ui, size=22, weight="bold")
-        self.f_h2 = tkfont.Font(family=ui, size=16, weight="bold")
-        self.f_h3 = tkfont.Font(family=ui, size=13, weight="bold")
-        self.f_small = tkfont.Font(family=ui, size=10, slant="italic")
-        self.f_toc = tkfont.Font(family=ui, size=10)
+        px = lambda pt: theme.font_px(self, pt)  # noqa: E731
+        self._scale = theme.scaling(self)
+        self.f_body = tkfont.Font(family=ui, size=px(11))
+        self.f_bold = tkfont.Font(family=ui, size=px(11), weight="bold")
+        self.f_italic = tkfont.Font(family=ui, size=px(11), slant="italic")
+        self.f_bi = tkfont.Font(family=ui, size=px(11), weight="bold", slant="italic")
+        self.f_code = tkfont.Font(family=mono, size=px(10))
+        self.f_h1 = tkfont.Font(family=ui, size=px(22), weight="bold")
+        self.f_h2 = tkfont.Font(family=ui, size=px(16), weight="bold")
+        self.f_h3 = tkfont.Font(family=ui, size=px(13), weight="bold")
+        self.f_small = tkfont.Font(family=ui, size=px(10), slant="italic")
+        self.f_toc = tkfont.Font(family=ui, size=px(10))
+
+    def _rescale(self) -> None:
+        """Window on a screen with another zoom: the text follows."""
+        k, self._scale = theme.scaling(self) / (self._scale or 1.0), theme.scaling(self)
+        for name, font in vars(self).items():
+            if name.startswith("f_"):
+                font.configure(size=min(-1, round(font.cget("size") * k)))
 
     def _build(self) -> None:
         f = self.app.fonts
