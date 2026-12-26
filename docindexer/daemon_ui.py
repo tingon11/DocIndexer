@@ -30,6 +30,7 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 PHASES = {
     "idle": "In attesa di modifiche", "scanning": "Conteggio dei file", "hashing": "Calcolo degli hash",
     "extracting": "Estrazione del testo", "paused": "In pausa", "error": "Errore", "waiting": "In attesa",
+    "cleaning": "Pulizia del database",
 }
 MODES = {"normal": "PC in uso: ritmo ridotto", "idle": "PC inattivo: ritmo pieno",
          "busy": "PC impegnato: in attesa", "battery": "A batteria: ritmo minimo"}

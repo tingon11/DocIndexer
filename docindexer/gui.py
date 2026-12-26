@@ -30,7 +30,7 @@ from .indexer import Indexer
 from .regexlib import RegexEditor, validate as regex_error
 from . import backup, dbwork, dupes_ui, export, hotkey, manual, quick, regexworker, saved_ui, searches
 from . import lang as lang_mod
-from . import terms, textstream, welcome
+from . import terms, textstream, welcome, wordworker
 
 class Worker:
     """Esegue un job in background e passa log/progresso alla GUI tramite coda."""
@@ -513,6 +513,7 @@ class PreviewPanel(ctk.CTkFrame):
         super().__init__(master, corner_radius=8)
         self.app = app
         self.kind: str | None = None       # pdf | image | text
+        self._office_wait = False          # Office is still making the PDF (the text may be shown meanwhile)
         self.path = None
         self.page = 0
         self.count = 0
@@ -634,7 +635,7 @@ class PreviewPanel(ctk.CTkFrame):
         zoom and occurrence, without loading it again."""
         self._temp_files, old._temp_files = old._temp_files, []
         self.raw_n = old.raw_n
-        if old.kind is None:                    # nothing shown, or still loading
+        if old.kind is None or old._office_wait:     # nothing shown, or still loading
             if row is not None:
                 self.show(row, old.groups)
             return
@@ -737,6 +738,7 @@ class PreviewPanel(ctk.CTkFrame):
     def _show_now(self, row: dict, groups: list[list[str]], load_notes: bool = True):
         self.token += 1
         token = self.token
+        self._office_wait = False
         self.groups = groups
         self.zoom = 1.0
         self._no_occ()
@@ -814,29 +816,46 @@ class PreviewPanel(ctk.CTkFrame):
         if kind == "office" and not path.is_file():
             self._set_kind(None)
             self.info.configure(text=tr("Preparazione dell'anteprima con Office..."))
+            self._office_wait = True
             doc_type, src = row["doc_type"], self.original
 
             def work():
                 try:
-                    out = preview.convert_to_pdf(src, doc_type, path)
+                    out = preview.convert_to_pdf(src, doc_type, path, lambda: path in self._temp_files)
                     if token != self.token:
-                        # nel frattempo si è passati a un altro documento: il PDF non serve più
-                        preview.delete_temp([out])
+                        # another document is shown now: the PDF is no longer needed (unless this one was chosen again)
+                        if path not in self._temp_files:
+                            preview.delete_temp([out])
                         return
                     self.app.events.put((self._loaded, (token, "pdf", out, page, None)))
                 except Exception as exc:  # noqa: BLE001
                     self.app.events.put((self._loaded, (token, "text", src, 0, exc)))
 
             threading.Thread(target=work, daemon=True).start()
-            # se Office non risponde la GUI non resta in attesa: dopo 40 s si mostra il testo
-            self.after(40000, lambda: token == self.token and self.kind is None and self._loaded(
-                token, "text", src, 0, TimeoutError(tr("Office non ha risposto entro 40 secondi"))))
+            # Office can take a minute (Word lays pages out for the default printer, and waits for it when it
+            # does not answer): meanwhile the extracted text is shown, never an empty pane
+            self.after(1500, self._text_meanwhile, token, src)
+            self.after(40000, self._office_late, token)
             return
         self._loaded(token, "pdf" if kind == "office" else kind, path, page, None)
+
+    def _text_meanwhile(self, token, src):
+        if token != self.token or not self._office_wait:
+            return
+        self._loaded(token, "text", src, 0, None)
+        self._office_wait = True            # the PDF takes its place when it is ready
+        self.info.configure(text=self._title_text() + "\n" + tr("Preparazione dell'anteprima con Office..."))
+        self._highlight_name()
+
+    def _office_late(self, token):
+        if token == self.token and self._office_wait:
+            self.info.configure(text=tr("Anteprima grafica non disponibile ({exc}). Testo estratto:",
+                                        exc=tr("Office non ha risposto entro 40 secondi")))
 
     def _loaded(self, token, kind, path, page, exc):
         if token != self.token:
             return
+        self._office_wait = False
         self.path = path
         self.page = page
         try:
@@ -1926,6 +1945,8 @@ class SearchPage(ctk.CTkFrame):
         bottom = ctk.CTkFrame(self.vpane, fg_color="transparent")
         self.lbl = ctk.CTkLabel(bottom, text="", anchor="w", corner_radius=6)
         self.lbl.pack(fill="x")
+        # panes in a window of their own: a button in the page to put each one back (see _dock)
+        self.away = ctk.CTkFrame(bottom, fg_color="transparent")
         self.notes = AnnotationBar(bottom, app, inline=True)           # importance and notes, full width
         self.notes.pack(side="bottom", fill="x", pady=(6, 0))
         self.hpane = tk.PanedWindow(bottom, orient="horizontal", sashwidth=px(6), bd=0, bg=theme.BG)
@@ -1988,7 +2009,8 @@ class SearchPage(ctk.CTkFrame):
         n = len(self.hpane.panes())
         # no pane left below: only the path, importance and notes; the results take the rest
         low = (theme.px(self, self.MIN_BOTTOM) if n
-               else self.lbl.winfo_reqheight() + self.notes.winfo_reqheight() + theme.px(self, 8))
+               else self.lbl.winfo_reqheight() + self.away.winfo_reqheight() + self.notes.winfo_reqheight()
+               + theme.px(self, 8))
         self.vpane.paneconfigure(self.top, minsize=need)
         self.vpane.paneconfigure(self.bottom, minsize=low)
         y = max(need, min(int(h * self.split["v"]) if n else h, h - low - theme.px(self, 6)))
@@ -2035,6 +2057,15 @@ class SearchPage(ctk.CTkFrame):
         for which, minsize in (("raw", 120), ("preview", 400)):
             if which not in self.windows:
                 self.hpane.add(self._pane(which), minsize=theme.px(self, minsize), stretch="always")
+        for b in self.away.winfo_children():
+            b.destroy()
+        self.away.pack_forget()
+        for which, title in self.PANES:
+            if which in self.windows:
+                ctk.CTkButton(self.away, text=f"⧉  {tr('Riaggancia')}: {tr(title)}", height=26,
+                              command=lambda w=which: self.after(1, self.attach, w)).pack(side="right", padx=(6, 0))
+        if self.windows:
+            self.away.pack(fill="x", pady=(2, 2), after=self.lbl)
 
     def toggle_pane(self, which: str):
         self.attach(which) if which in self.windows else self.detach(which)
@@ -2557,6 +2588,8 @@ class SearchPage(ctk.CTkFrame):
         for r, groups in visible:
             self._insert_row(r, groups)
         docs = len({r["sha256"] for r, _g in visible})
+        if any(r["doc_type"] in preview.WORD_TYPES for r, _g in visible):
+            wordworker.server.warm()        # Word is ready by the time one of them is chosen
         text = tr("{n} risultati in {docs} documenti", n=len(visible), docs=docs)
         if len(visible) != len(self._rows):
             text += " · " + tr("filtro per estensione: {n} di {total}", n=len(visible), total=len(self._rows))
@@ -2808,6 +2841,23 @@ class SearchPage(ctk.CTkFrame):
                          n=f"{int(r['score']):,}".replace(",", ".")))
         self.say(text)
         self.preview.show(r, self.groups)
+        self._raise_panes()
+
+    def _raise_panes(self):
+        """The detached panes may be behind the main window: choosing a result brings them forward (no focus)."""
+        if sys.platform == "win32":
+            import ctypes
+
+            pid = ctypes.c_ulong()
+            front = ctypes.windll.user32.GetForegroundWindow()
+            if front and ctypes.windll.user32.GetWindowThreadProcessId(front, ctypes.byref(pid)) \
+                    and pid.value != os.getpid():
+                return                      # the user is in another program: nothing jumps in front of it
+        for win in self.windows.values():
+            if win.winfo_exists() and win.state() == "iconic":
+                win.show_again()
+            elif win.winfo_exists() and win.state() != "withdrawn":
+                win.lift()
 
 
 # ======================================================================
@@ -3509,7 +3559,7 @@ class SettingsPage(ctk.CTkFrame):
                              text_color=theme.TEXT_DIM, wraplength=760, justify="left").grid(
                     row=r, column=0, columnspan=3, sticky="w")
                 r += 1
-                ctk.CTkLabel(form, text=tr("Ctrl e + / Ctrl e − (o Ctrl + rotellina del mouse) cambiano la dimensione al volo, Ctrl+0 torna a 100. Segue anche le Dimensioni testo di Windows (Accessibilità)."),
+                ctk.CTkLabel(form, text=tr("Ctrl e + / Ctrl e − cambiano la dimensione al volo, Ctrl+0 torna a 100. Segue anche le Dimensioni testo di Windows (Accessibilità)."),
                              text_color=theme.TEXT_DIM, wraplength=760, justify="left").grid(
                     row=r, column=0, columnspan=3, sticky="w", pady=(0, 6))
                 r += 1
@@ -3696,6 +3746,12 @@ class SettingsPage(ctk.CTkFrame):
         ctk.CTkLabel(box, text=tr("Il ripristino sostituisce database e impostazioni attuali e riavvia DocIndexer. "
                                   "Il database attuale resta accanto con l'estensione .before-restore."),
                      text_color=theme.TEXT_DIM, wraplength=760, justify="left").pack(anchor="w", pady=(12, 0))
+        theme.caption(box, tr("Spazio del database"), self.app.fonts).pack(anchor="w", pady=(24, 6))
+        ctk.CTkLabel(box, text=tr("Quando si toglie una cartella, DocIndexer cancella i suoi dati e restituisce lo "
+                                  "spazio al disco da solo, in background. Il pulsante lo fa subito, anche con "
+                                  "l'indicizzazione in pausa."),
+                     text_color=theme.TEXT_DIM, wraplength=760, justify="left").pack(anchor="w", pady=(0, 12))
+        ctk.CTkButton(box, text=tr("Compatta database"), width=180, command=self.app.compact_db).pack(anchor="w")
 
     def test_ocr(self):
         """Prova il modello scelto su una scritta disegnata al volo."""
@@ -3945,7 +4001,7 @@ class App(ctk.CTk):
             self.cfg.ui_zoom = percent
 
     def bind_zoom(self, window):
-        """Ctrl + / Ctrl - / Ctrl+0 and Ctrl + mouse wheel change the interface size, like a browser.
+        """Ctrl + / Ctrl - / Ctrl+0 change the interface size, like a browser.
         Bound on the tag of a window (the main one, or a detached pane), so every widget inside it gets them;
         the size changes on the screen that window is on."""
         keys = (("<Control-plus>", 1), ("<Control-equal>", 1), ("<Control-KP_Add>", 1),
@@ -3956,18 +4012,6 @@ class App(ctk.CTk):
                 window.bind(seq, lambda e, d=step: self.zoom_step(d, window), add="+")
             except tk.TclError:
                 pass                                  # keysym unknown on this keyboard layout
-        window.bind("<Control-MouseWheel>", lambda e=None: self._zoom_wheel(e, window), add="+")
-
-    def _zoom_wheel(self, e, window):
-        if e is None or not e.delta:
-            return None
-        if sys.platform == "win32":
-            import ctypes
-
-            # the key must really be down: touchpad pinches also arrive as Ctrl + wheel
-            if not ctypes.windll.user32.GetAsyncKeyState(0x11) & 0x8000:
-                return None
-        return self.zoom_step(1 if e.delta > 0 else -1, window)
 
     def dpi_changed(self):
         """Windows zoom changed, or the window moved to a screen with another zoom (Windows' or ours): CTk rescales itself,
@@ -4278,6 +4322,12 @@ class App(ctk.CTk):
             " (SELECT COUNT(*) FROM files WHERE status='done')").fetchone()), ready,
             error=lambda _exc: None, skip_busy=True)
 
+    def compact_db(self):
+        """The indexer does it, a slice at a time: the Monitor shows it working and its log says when it is done."""
+        if self.indexer:
+            self.indexer.compact()
+            self.status.configure(text=tr("Pulizia del database"))
+
     # ----------------------------------------------------------------- backup
     def do_backup(self):
         if not self.ensure_db():
@@ -4533,6 +4583,7 @@ class App(ctk.CTk):
             pass
         if self.indexer:
             self.indexer.stop()
+        wordworker.server.close()
         preview.cleanup_temp()             # nessuna anteprima resta sul disco
         if self.tray:
             self.tray.stop()

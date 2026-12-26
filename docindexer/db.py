@@ -22,7 +22,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import sqlite3
+import tempfile
 import threading
 import time
 from contextlib import contextmanager
@@ -206,7 +208,8 @@ class Database:
         c = getattr(self._local, "conn", None)
         if c is None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            new = not self.path.exists()
+            # an empty file left by an interrupted start counts as new: auto_vacuum cannot be turned on later
+            new = not self.path.exists() or self.path.stat().st_size == 0
             c = sqlite3.connect(self.path, timeout=60, isolation_level=None, check_same_thread=False)
             c.row_factory = sqlite3.Row
             if new:
@@ -306,8 +309,7 @@ class Database:
 
     def remove_paths(self, paths: list[str]) -> int:
         """Dimentica i percorsi (file cancellati o non più da indicizzare). I contenuti rimasti senza
-        percorso si eliminano con purge_orphans(), quando non ci sono hash in attesa (così un file
-        spostato non viene rianalizzato)."""
+        percorso si eliminano con orphans() e purge_some()."""
         if not paths:
             return 0
         with self.transaction() as c:
@@ -384,15 +386,53 @@ class Database:
                 return r["path"]
         return None
 
-    def purge_orphans(self) -> int:
-        """Elimina i contenuti che non hanno più nessun percorso (con il loro testo e l'indice)."""
+    # contents no path points to. Not those being read right now (their text is about to be saved) nor those as
+    # big as a file still to be hashed: it may be the same file, moved, and it must not be read again
+    _ORPHAN = ("f.status <> 'processing' AND NOT EXISTS (SELECT 1 FROM paths p WHERE p.sha256 = f.sha256)"
+               " AND NOT EXISTS (SELECT 1 FROM paths p WHERE p.size_bytes = f.size_bytes"
+               " AND p.sha256 IS NULL AND p.error IS NULL)")
+
+    def orphans(self) -> list[str]:
+        """Contents left without any path (files deleted, folders no longer monitored)."""
+        return [r[0] for r in self.conn.execute(f"SELECT f.sha256 FROM files f WHERE {self._ORPHAN}")]
+
+    def purge_some(self, shas: list[str], seconds: float = 0.25) -> int:
+        """Deletes orphan contents, with their text and index, taking them off the end of the list `shas`.
+        Stops after `seconds`, even halfway through a huge file (it stays last in the list): gigabytes of text
+        go away in many short transactions, so notes and searches never wait. Returns how many are gone."""
+        end = time.monotonic() + seconds
+        gone = 0
         with self.transaction() as c:
-            orphans = [r[0] for r in c.execute(
-                "SELECT sha256 FROM files WHERE sha256 NOT IN (SELECT sha256 FROM paths WHERE sha256 IS NOT NULL)")]
-            for sha in orphans:
-                self._delete_contents(c, sha)
-                c.execute("DELETE FROM files WHERE sha256=?", (sha,))
-            return len(orphans)
+            # index about to be rebuilt: no need to take the words out of the old one, the slowest part
+            with_fts = self._rebuild_todo() is None
+            while shas and time.monotonic() < end:
+                sha = shas[-1]
+                if c.execute(f"SELECT 1 FROM files f WHERE f.sha256=? AND {self._ORPHAN}", (sha,)).fetchone():
+                    if not self._delete_until(c, sha, end, with_fts):
+                        # part of the text is gone: if the file comes back it has to be read again
+                        c.execute("UPDATE files SET status='pending' WHERE sha256=?", (sha,))
+                        break
+                    c.execute("DELETE FROM files WHERE sha256=?", (sha,))
+                    gone += 1
+                shas.pop()
+            if not shas and with_fts:
+                for table, fts in SOURCES.values():      # nothing left: the index gives back all its space
+                    if c.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is None:
+                        c.execute(f"INSERT INTO {fts}({fts}) VALUES ('delete-all')")
+        return gone
+
+    @staticmethod
+    def _delete_until(c, sha256: str, end: float, with_fts: bool = True) -> bool:
+        """Like _delete_contents, a few rows at a time. False = time is up, something is left."""
+        for table, fts in SOURCES.values():
+            while ids := c.execute(f"SELECT id FROM {table} WHERE sha256=? LIMIT 20", (sha256,)).fetchall():
+                for (i,) in ids:
+                    if with_fts:
+                        c.execute(f"DELETE FROM {fts} WHERE rowid=?", (i,))
+                    c.execute(f"DELETE FROM {table} WHERE id=?", (i,))
+                if time.monotonic() > end:
+                    return False
+        return True
 
     @staticmethod
     def _delete_contents(c, sha256: str, sources=("text", "archive", "db", "meta")) -> None:
@@ -401,6 +441,99 @@ class Database:
             for (i,) in c.execute(f"SELECT id FROM {table} WHERE sha256=?", (sha256,)).fetchall():
                 c.execute(f"DELETE FROM {fts} WHERE rowid=?", (i,))
             c.execute(f"DELETE FROM {table} WHERE sha256=?", (sha256,))
+
+    # ------------------------------------------------------- index rebuild
+    # FTS5 only marks the deleted rows: their words stay in the index (gigabytes of them, and the fuzzy search
+    # goes through them all) until it merges its segments, maybe never. When much of the text goes away a new
+    # index is made from the text left, next to the old one, which keeps answering searches until the swap.
+    # meta 'fts_rebuild' = sources still to be done ("text,archive"), so an interrupted rebuild goes on.
+    REBUILD_CHARS = 20_000_000
+    REBUILD_PAGES = 4000
+
+    def _rebuild_todo(self) -> list[str] | None:
+        """None = no rebuild asked for."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key='fts_rebuild'").fetchone()
+        return [s for s in row[0].split(",") if s] if row else None
+
+    def _set_rebuild(self, c, sources: list[str]) -> None:
+        if sources:
+            c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('fts_rebuild', ?)", (",".join(sources),))
+        else:
+            c.execute("DELETE FROM meta WHERE key='fts_rebuild'")
+
+    def plan_rebuild(self, orphans: list[str]) -> None:
+        """Before purging `orphans`: is it better to rebuild the index than to take their words out of it? Also
+        for an index already full of words of deleted files, left there by the earlier versions."""
+        if self._rebuild_todo() is not None:
+            return
+        chars = lambda where: self.conn.execute(  # noqa: E731
+            f"SELECT COALESCE(SUM(f.char_count), 0) FROM files f WHERE {where}").fetchone()[0]
+        dead = chars(self._ORPHAN) if orphans else 0
+        live = chars("1=1") - dead
+        if dead > max(self.REBUILD_CHARS, live // 4):
+            todo = list(SOURCES)
+        else:
+            # about 0.6 bytes of index per character in the languages with short letters, up to 2 in the others
+            pages = {src: self._fts_pages(fts) for src, (_t, fts) in SOURCES.items()}
+            todo = [src for src, (n, deleted) in pages.items()
+                    if deleted and n > self.REBUILD_PAGES and n * 4000 > 2 * live]
+        if todo:
+            with self.transaction() as c:
+                self._set_rebuild(c, todo)
+
+    def _fts_pages(self, fts: str) -> tuple[int, bool]:
+        """(pages of the index, are there deleted rows in it) from the structure record of FTS5: read in an
+        instant, while counting the pages would go through gigabytes. (0, False) if it cannot be read."""
+        try:
+            b = self.conn.execute(f"SELECT block FROM {fts}_data WHERE id=10").fetchone()[0]
+            if b[4:8] != b"\xff\x00\x00\x01":            # format with the deleted rows (contentless_delete)
+                return 0, False
+            nums, n = [], 0
+            for x in b[8:]:                             # SQLite varints; all these numbers fit in 8 bytes
+                n = n << 7 | x & 0x7F
+                if x < 0x80:
+                    nums.append(n)
+                    n = 0
+            it = iter(nums)
+            levels, _segments, _writes = next(it), next(it), next(it)
+            pages, deleted = 0, False
+            for _ in range(levels):
+                _merging, count = next(it), next(it)
+                for _ in range(count):
+                    _id, first, last, _o1, _o2, tomb_pages, _tomb, _rows = (next(it) for _ in range(8))
+                    pages += last - first + 1 + tomb_pages
+                    deleted = deleted or tomb_pages > 0
+            return pages, deleted
+        except (sqlite3.Error, TypeError, IndexError, StopIteration, RuntimeError, ValueError):
+            return 0, False
+
+    def rebuild_some(self, seconds: float = 0.25) -> bool:
+        """A slice of the rebuild. False = nothing to do. Rows saved in the meantime have higher ids: they are
+        in the old index already and get into the new one at the end. Only the indexer writes the contents."""
+        todo = self._rebuild_todo()
+        if todo is None:
+            return False
+        with self.transaction() as c:
+            src = todo[0]
+            table, fts = SOURCES[src]
+            c.execute(f"CREATE VIRTUAL TABLE IF NOT EXISTS {fts}_new USING fts5(search_text, content='',"
+                      " contentless_delete=1, tokenize='unicode61 remove_diacritics 2')")
+            last = c.execute(f"SELECT MAX(id) FROM {fts}_new_docsize").fetchone()[0] or 0
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                rows = c.execute(f"SELECT id, {_SEARCH_COLUMNS[src]} FROM {table} WHERE id > ? ORDER BY id LIMIT 4",
+                                 (last,)).fetchall()
+                for r in rows:
+                    text = f"{r[1]} {r[2]}" if src == "meta" else (r[1] + "\n" if r[1] else "") + unpack(r[2])
+                    c.execute(f"INSERT INTO {fts}_new (rowid, search_text) VALUES (?,?)", (r[0], fold(text)))
+                    last = r[0]
+                if not rows:
+                    c.execute(f"DROP TABLE {fts}")
+                    c.execute(f"ALTER TABLE {fts}_new RENAME TO {fts}")
+                    self._set_rebuild(c, todo[1:])
+                    self._vocab = None
+                    break
+        return True
 
     # ------------------------------------------------------- estrazione
     def claim_pending(self, limit: int) -> list[dict]:
@@ -616,16 +749,83 @@ class Database:
                 pass
         return size
 
-    def maintenance(self, pages: int = 2000) -> None:
-        """Nei momenti di inattività: restituisce al disco lo spazio libero e compatta l'indice."""
+    def free_bytes(self) -> int:
+        """Space inside the file that no longer holds anything and can go back to the disk."""
+        one = lambda name: self.conn.execute(f"PRAGMA {name}").fetchone()[0]  # noqa: E731
+        return one("freelist_count") * one("page_size") if one("auto_vacuum") == 2 else 0
+
+    WAL_MAX = 256 * 1024 * 1024
+    VACUUM_MIN = 256 * 1024 * 1024
+    _shrink_pages = 500
+
+    def shrink_some(self, seconds: float = 0.25, stop: threading.Event | None = None) -> bool:
+        """Gives the free space back to the disk. A little: in slices of about `seconds`. A lot: SQLite would take
+        hours that way (for each page it looks through the list of the free ones), so the data left is copied with
+        VACUUM, if the disk has room for it; `stop` interrupts it without damage.
+        False = nothing more to do for now: no free space, or a long search is keeping the -wal file from being
+        emptied (it would only grow)."""
         with self._write_lock:
-            self.conn.execute(f"PRAGMA incremental_vacuum({int(pages)})")
+            if self._wal_size() > self.WAL_MAX and not self._checkpoint():
+                return False
+            free = self.free_bytes()
+            if free >= self.VACUUM_MIN and self._room_for(os.path.getsize(self.path) - free):
+                if stop is not None:
+                    self.conn.set_progress_handler(stop.is_set, 10000)
+                try:
+                    self.conn.execute("VACUUM")
+                except sqlite3.OperationalError:
+                    if stop is None or not stop.is_set():
+                        self.VACUUM_MIN = float("inf")      # disk full or database busy: in slices from now on
+                    return False
+                finally:
+                    self.conn.set_progress_handler(None, 0)
+                self._checkpoint()
+                return False
+            t = time.monotonic()
+            # fetchall is needed: SQLite frees one page for each row read, execute() alone frees only the first
+            self.conn.execute(f"PRAGMA incremental_vacuum({self._shrink_pages})").fetchall()
+            took = max(0.001, time.monotonic() - t)
+            self._shrink_pages = int(max(50, min(20000, self._shrink_pages * min(2.0, seconds / took))))
+            if self.free_bytes():
+                return True
+            self._checkpoint()                  # the file gets shorter only here
+            return False
+
+    def _room_for(self, data: int) -> bool:
+        """VACUUM writes the data twice: in the temporary folder and in the -wal file next to the database."""
+        need = int(data * 1.1) + (512 << 20)
+        try:
+            tmp = tempfile.gettempdir()
+            same = os.stat(tmp).st_dev == os.stat(self.path).st_dev
+            return (shutil.disk_usage(self.path.parent).free > need * (2 if same else 1)
+                    and (same or shutil.disk_usage(tmp).free > need))
+        except OSError:
+            return False
+
+    def _wal_size(self) -> int:
+        try:
+            return os.path.getsize(str(self.path) + "-wal")
+        except OSError:
+            return 0
+
+    def trim_wal(self) -> None:
+        """A search was running when the space was given back: the files get shorter as soon as it is over."""
+        if self._wal_size() > self.WAL_MAX // 4:
+            self._checkpoint()
+
+    def maintenance(self) -> None:
+        """Nei momenti di inattività: compatta l'indice e svuota il file -wal."""
+        with self._write_lock:
             self.conn.execute("INSERT INTO contents_fts(contents_fts, rank) VALUES ('merge', 500)")
+            self._checkpoint()
+
+    def _checkpoint(self) -> bool:
+        with self._write_lock:
             # con una ricerca in corso il file -wal non si può svuotare: si rinuncia subito (riprova la prossima
             # manutenzione) invece di aspettarla fino a 60 s tenendo ferme le altre scritture e la finestra
             self.conn.execute("PRAGMA busy_timeout=0")
             try:
-                self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+                return self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
             finally:
                 self.conn.execute("PRAGMA busy_timeout=60000")
 
@@ -1005,6 +1205,10 @@ SOURCES = {
     "meta": ("meta_items", "meta_fts"),
     "archive": ("archive_items", "archive_fts"),
     "db": ("db_items", "db_fts"),
+}
+# columns the text of each index is made from (see rebuild_some; same text as save_prepared and _insert_meta)
+_SEARCH_COLUMNS = {
+    "text": "NULL, content", "meta": "tag, value", "archive": "inner_path, content", "db": "table_name, content",
 }
 # colonne comuni dei risultati (page_no, label, method, content) per ogni fonte
 _SOURCE_COLUMNS = {

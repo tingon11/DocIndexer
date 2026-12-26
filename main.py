@@ -22,6 +22,13 @@ if __name__ == "__main__" and "--extract-worker" in sys.argv:
     extract_worker()
     sys.exit(0)
 
+if __name__ == "__main__" and "--word-worker" in sys.argv:
+    # process that converts Word documents to PDF for the preview (from sources: python -m docindexer.wordworker)
+    from docindexer.wordworker import main as word_worker
+
+    word_worker()
+    sys.exit(0)
+
 from docindexer import dpi  # noqa: E402
 
 dpi.set_awareness()      # before Tk is loaded: the first DPI awareness call in a process wins
