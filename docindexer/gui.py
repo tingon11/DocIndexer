@@ -30,7 +30,7 @@ from .indexer import Indexer
 from .regexlib import RegexEditor, validate as regex_error
 from . import backup, dbwork, dupes_ui, export, hotkey, manual, quick, regexworker, saved_ui, searches
 from . import lang as lang_mod
-from . import terms, textstream, welcome
+from . import terms, textstream, welcome, wordworker
 
 class Worker:
     """Esegue un job in background e passa log/progresso alla GUI tramite coda."""
@@ -2588,6 +2588,8 @@ class SearchPage(ctk.CTkFrame):
         for r, groups in visible:
             self._insert_row(r, groups)
         docs = len({r["sha256"] for r, _g in visible})
+        if any(r["doc_type"] in preview.WORD_TYPES for r, _g in visible):
+            wordworker.server.warm()        # Word is ready by the time one of them is chosen
         text = tr("{n} risultati in {docs} documenti", n=len(visible), docs=docs)
         if len(visible) != len(self._rows):
             text += " · " + tr("filtro per estensione: {n} di {total}", n=len(visible), total=len(self._rows))
@@ -4581,6 +4583,7 @@ class App(ctk.CTk):
             pass
         if self.indexer:
             self.indexer.stop()
+        wordworker.server.close()
         preview.cleanup_temp()             # nessuna anteprima resta sul disco
         if self.tray:
             self.tray.stop()

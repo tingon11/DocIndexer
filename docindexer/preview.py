@@ -210,29 +210,24 @@ def convert_to_pdf(src: Path, doc_type: str, out: Path, wanted=lambda: True) -> 
     wanted: asked again when Office is free; documents passed over meanwhile are not converted."""
     if out.is_file():
         return out
-    import pythoncom
-    import win32com.client
-
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.stem + ".tmp.pdf")
     src_s, tmp_s = str(src.resolve()), str(tmp.resolve())
+    if doc_type in WORD_TYPES:
+        from .wordworker import server
+
+        if server.convert(src_s, tmp_s, lambda: not out.is_file() and wanted()):
+            tmp.replace(out)
+        return out
+    import pythoncom
+    import win32com.client
+
     with _office_lock:
         if out.is_file() or not wanted():
             return out
         pythoncom.CoInitialize()
         try:
-            if doc_type in WORD_TYPES:
-                app = win32com.client.DispatchEx("Word.Application")
-                app.Visible = False
-                app.DisplayAlerts = 0
-                try:
-                    doc = app.Documents.Open(src_s, ReadOnly=True, AddToRecentFiles=False,
-                                             ConfirmConversions=False, Visible=False)
-                    doc.ExportAsFixedFormat(OutputFileName=tmp_s, ExportFormat=17)  # 17 = PDF
-                    doc.Close(SaveChanges=False)
-                finally:
-                    app.Quit()
-            elif doc_type in SLIDE_TYPES:
+            if doc_type in SLIDE_TYPES:
                 app = win32com.client.DispatchEx("PowerPoint.Application")
                 pres = app.Presentations.Open(src_s, ReadOnly=True, Untitled=True, WithWindow=False)
                 try:
