@@ -164,6 +164,7 @@ class Throttle:
         self.cfg = cfg
         self.stop = stop
         self.paused = paused
+        self.while_paused = lambda: False    # work allowed while paused; True = something was done
         # thread di cui contare la CPU (demone + OCR): la CPU della finestra non toglie tempo all'indicizzazione
         # e non crea attese lunghe (es. all'avvio, mentre si costruisce l'interfaccia). None = tutto il processo
         self.tids = tids
@@ -245,7 +246,7 @@ class Throttle:
         """Se gli altri programmi usano già molta CPU (e l'utente è al PC) si aspetta."""
         while not self.stop.is_set():
             if self.paused():
-                self.stop.wait(1.0)
+                self._wait_paused()
                 continue
             self._yield_to_user()
             if self.others_load() < self.cfg.busy_threshold or idle_seconds() >= self.cfg.idle_minutes * 60:
@@ -267,9 +268,13 @@ class Throttle:
                 break
             self.stop.wait(min(need, left, 1.0))
         self._yield_to_user()
-        while self.paused() and not self.stop.is_set():
-            self.stop.wait(1.0)
+        self._wait_paused()
         self._mark()
+
+    def _wait_paused(self) -> None:
+        while self.paused() and not self.stop.is_set():
+            if not self.while_paused():
+                self.stop.wait(1.0)
 
 
 # ===================================================================== stato
@@ -388,7 +393,9 @@ class Indexer:
         self.events: queue.Queue = queue.Queue()
         self.thread: threading.Thread | None = None
         self.watcher: Watcher | None = None
-        self.throttle = Throttle(cfg, self.stop_event, lambda: self.cfg.paused, tids=self._work_tids)
+        self.throttle = Throttle(cfg, self.stop_event, lambda: self.cfg.paused and not self._compacting,
+                                 tids=self._work_tids)
+        self.throttle.while_paused = self._compact_now
         self.extractor = Extractor(cfg, pace=self._pace_file)
         # lettura dei file e OCR in processi separati: la finestra non si blocca mai, più file insieme
         self.pool = extractworker.Pool(cfg, self.stop_event, self.throttle.limit, self.log)
@@ -404,6 +411,7 @@ class Indexer:
         self._check_index = True                  # look for words of deleted files left in the index
         self._shrink_from = 0                     # database size when the space started to be given back
         self._compact = False                     # asked with the button: also while paused
+        self._compacting = False                  # doing it now: the pause does not stop it
         self._langs: list[str] | None = None      # contenuti di cui ricalcolare la lingua (None = da leggere)
         self._retypes: list[dict] | None = None   # file di cui riconoscere di nuovo il tipo (None = da leggere)
         self._retype_missing = False
@@ -487,11 +495,7 @@ class Indexer:
             try:
                 self._lang_some()
                 self._retype_some()
-                if self._compact and self._clean_some(idle=True):
-                    continue
-                if self._compact:
-                    self._compact = False
-                    self.log(tr("Database compattato: {mb} MB.", mb=f"{self.db.db_size() / 1048576:.1f}"))
+                self._compact_now()
                 if self.cfg.paused:
                     self.status.phase = "paused"
                     self.wake.wait(2.0)
@@ -544,6 +548,26 @@ class Indexer:
                 self.stop_event.wait(10)
 
     # ----------------------------------------------------------- pulizia
+    def _compact_now(self) -> bool:
+        """The compaction asked with the button, up to its end. While paused it is also called from the pause
+        itself (see Throttle), which may have come halfway through a file: only this work goes on.
+        False = not asked for, or the program is closing."""
+        if not self._compact:
+            return False
+        self._compacting = True
+        try:
+            while not self.stop_event.is_set() and self._clean_some(idle=True):
+                pass
+        finally:
+            self._compacting = False
+        if self.stop_event.is_set():
+            return False
+        self._compact = False
+        self.log(tr("Database compattato: {mb} MB.", mb=f"{self.db.db_size() / 1048576:.1f}"))
+        if self.cfg.paused:
+            self.status.phase = "paused"
+        return True
+
     def _clean_some(self, idle: bool = False) -> bool:
         """One short slice of cleaning: first the contents without files, then the index is rebuilt if much of it
         is made of deleted words, then the free space goes back to the disk. While indexing, only when the free
