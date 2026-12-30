@@ -255,9 +255,20 @@ def detach_button(master, command, detached: bool):
 class PaneWindow(ctk.CTkToplevel):
     """A pane of the search page in a window of its own. Closing it puts the pane back in the page."""
 
-    def __init__(self, page: "SearchPage", which: str, title: str, state: dict):
+    SIZE, MIN = {"form": (560, 520), "results": (1100, 560)}, (420, 260)        # logical; other panes: 820 x 620
+
+    _opening = True
+
+    def focus_get(self):
+        # while it is made, CustomTkinter asks who has the focus and gives it back 10 ms later: that brought the
+        # main window in front of this one (and the widget may be in the pane that is made again)
+        return None if self._opening else super().focus_get()
+
+    def __init__(self, page: "SearchPage", which: str, title: str, state: dict, focus: bool = False):
+        """focus: the user has just detached it, it takes the keyboard too."""
         super().__init__(page.app)
-        self.page, self.which = page, which
+        self._opening = False
+        self.page, self.which, self._take_focus = page, which, focus
         hidden = page.app.state() == "withdrawn"
         self.withdraw()
         dialogs.decorate(self, title, on_close=lambda: page.attach(which))
@@ -266,7 +277,7 @@ class PaneWindow(ctk.CTkToplevel):
         if {"x", "y", "w", "h"} <= set(state):
             self._restore(state)
         else:
-            theme.place_window(self, 820, 620, master=page.app, min_size=(420, 260))
+            theme.place_window(self, *self.SIZE.get(which, (820, 620)), master=page.app, min_size=self.MIN)
         self._save_job = None
         self._zoomed = bool(state.get("zoomed"))
         if not hidden:
@@ -289,11 +300,21 @@ class PaneWindow(ctk.CTkToplevel):
         ax, ay, aw, ah = area
         w, h = int(min(w, aw / s)), int(min(h, ah / s))
         x, y = max(ax, min(x, int(ax + aw - w * s))), max(ay, min(y, int(ay + ah - h * s)))
-        self._wanted_min = (420, 260)
-        self.minsize(min(420, w), min(260, h))
+        self._wanted_min = self.MIN
+        self.minsize(min(self.MIN[0], w), min(self.MIN[1], h))
         self._spec = f"{w}x{h}+{x}+{y}"
         self.geometry(self._spec)
         theme.keep_on_screen(self)
+
+    def leave_room(self, pane):
+        """Never smaller than what the pane needs (search form: a longer language, no part of it cut off)."""
+        self.update_idletasks()
+        s = theme.window_scaling(self) or 1.0
+        _ax, _ay, aw, ah = theme._work_area(self)
+        self._wanted_min = tuple(int(min(max(low, need / s + 1), area / s)) for low, need, area in (
+            (self.MIN[0], pane.winfo_reqwidth() + self.winfo_reqwidth() - self.body.winfo_reqwidth(), aw),
+            (self.MIN[1], pane.winfo_reqheight() + self.winfo_reqheight() - self.body.winfo_reqheight(), ah)))
+        self.minsize(*self._wanted_min)
 
     _spec = ""
 
@@ -305,6 +326,10 @@ class PaneWindow(ctk.CTkToplevel):
             return
         if self._spec:
             self.geometry(self._spec)
+        if self.state() == "normal":
+            self.lift()                 # in front of the main window and of the other panes
+            if self._take_focus:
+                self.page.focus_pane(self.which)
         if self._zoomed:
             self.after(200, lambda: self.state() != "withdrawn" and self.state("zoomed"))
         self.after(600, lambda: tk.Misc.bind(self, "<Configure>", self._moved, add="+"))
@@ -1484,9 +1509,11 @@ class ResultsList(tk.Frame):
                ("Creato", 128), ("Modificato", 128), ("Estratto", 0))
     DATES = {"Creato": "ctime", "Modificato": "mtime"}       # sorted on the timestamp, not on the text
     NARROW = {"Nome": 180, "Cartella": 136}      # small screens (logical width): the same columns stay in view
+    MIN_COL, MAX_COL = 28, 1500                  # logical width of a column resized with the mouse
     HEAD_END = 30000     # last tab stop of the header: its line is longer than any row, so it can always scroll
 
-    def __init__(self, master):
+    def __init__(self, master, saved: dict | None = None):
+        """saved: logical widths of the columns resized by the user, {name in COLUMNS: width}."""
         self.bg, fg, head_bg = theme.PANEL, theme.TEXT, theme.BG
         self.sel_bg = theme.SELECT_BG
         super().__init__(master, bg=self.bg)
@@ -1500,13 +1527,17 @@ class ResultsList(tk.Frame):
         narrow = self.NARROW if self.winfo_screenwidth() / (theme.scaling(self) or 1.0) < 1500 else {}
         self.widths = [max(theme.px(self, narrow.get(t, w)), bold.measure(tr(t) + " ▼") + theme.px(self, 14)) if w else 0
                        for t, w in self.COLUMNS]
-        stops, x = [], 0
-        for w in self.widths[:-1]:
-            x += w
-            stops.append(x)
+        for i, (t, w) in enumerate(self.COLUMNS):
+            mine = (saved or {}).get(t)
+            if w and isinstance(mine, (int, float)):
+                self.widths[i] = theme.px(self, max(self.MIN_COL, min(self.MAX_COL, mine)))
+        self.head_font, self._sorted = bold, (None, False)
+        stops = self._stops()
         self.head = tk.Text(self, height=1, wrap="none", bd=0, padx=6, pady=6, font=bold, bg=head_bg, fg=theme.TEXT_DIM,
                             tabs=stops + [self.HEAD_END], cursor="arrow", highlightthickness=0)
-        self.stops = stops
+        self.on_resize = None          # callback(column name, logical width) when a column has been resized
+        self._drag = None              # column being resized: (index, mouse x, width at the start)
+        self.handles = [self._handle(i, head_bg) for i in range(len(self.COLUMNS) - 1)]
         self.on_sort = None            # callback(indice colonna) quando si clicca un'intestazione
         self.set_header()
         self.head.bind("<Button-1>", self._head_click)
@@ -1549,15 +1580,30 @@ class ResultsList(tk.Frame):
         self.text.bind("<Leave>", lambda e: self._hide_tip())
 
     def set_header(self, col: int | None = None, rev: bool = False):
-        titles = [tr(t) for t, _w in self.COLUMNS]
-        if col is not None:
-            titles[col] += " ▼" if rev else " ▲"
+        self._sorted = (col, rev)
+        titles = []
+        for i, (t, _w) in enumerate(self.COLUMNS):
+            arrow = "" if i != col else " ▼" if rev else " ▲"
+            room = self.widths[i] and max(1, self.widths[i] - self.head_font.measure(arrow))
+            titles.append(self._fit(tr(t), room, self.head_font) + arrow)
         self.head.configure(state="normal")
         self.head.delete("1.0", "end")
         self.head.insert("1.0", "\t".join(titles) + "\t")       # last tab: up to HEAD_END
         self.head.configure(state="disabled")
         if hasattr(self, "_xs"):
-            self.after(30, self._sync_head)                        # when the rows have been laid out again
+            self._sync_later()                                     # when the rows have been laid out again
+
+    _head_job = None
+
+    def _sync_later(self):
+        if self._head_job is None:
+            self._head_job = self.after(30, self._sync_head)
+
+    def destroy(self):
+        if self._head_job is not None:
+            self.after_cancel(self._head_job)
+            self._head_job = None
+        super().destroy()
 
     def _head_click(self, e):
         # colonna = numero di tabulazioni prima del punto cliccato (vale anche con la tabella scorsa)
@@ -1573,17 +1619,81 @@ class ResultsList(tk.Frame):
         self._sync_head()
 
     def _sync_head(self):
+        self._head_job = None
         # in pixels: the two texts have lines of different length, so the same fraction is a different place
         info = self.text.dlineinfo("@0,0")
         offset = int(self.text.cget("padx")) - info[0] if info else 0
         self.head.xview_moveto(0)
         if offset > 0:
             self.head.xview_scroll(offset, "pixels")
+        for handle, stop in zip(self.handles, self._stops()):
+            handle.place(x=stop - offset - theme.px(self, 10), y=0, relheight=1)     # in the gap before the heading
 
-    def _fit(self, value: str, width: int) -> str:
-        if not width or self.font.measure(value) <= width - theme.px(self, 12):
+    # ------------------------------------------------- width of the columns
+    def _stops(self) -> list[int]:
+        """Where each column after the first one starts."""
+        stops = []
+        for w in self.widths[:-1]:
+            stops.append(w + (stops[-1] if stops else 0))
+        return stops
+
+    def _handle(self, col: int, bg: str) -> tk.Frame:
+        """Line on the right border of a heading: dragging it changes the width of the column."""
+        handle = tk.Frame(self.head, bg=bg, width=theme.px(self, 9), cursor="sb_h_double_arrow")
+        line = tk.Frame(handle, bg=theme.BORDER_STRONG, width=max(1, theme.px(self, 1)), cursor="sb_h_double_arrow")
+        line.place(relx=0.5, rely=0.2, relheight=0.6, anchor="n")
+        for w in (handle, line):
+            w.bind("<Button-1>", lambda e: self._resize_start(col, e.x_root))
+            w.bind("<B1-Motion>", lambda e: self._resize_to(e.x_root))
+            w.bind("<ButtonRelease-1>", lambda e: self._resize_end())
+        return handle
+
+    def _resize_start(self, col: int, x: int):
+        self._drag = (col, x, self.widths[col])
+        return "break"
+
+    def _resize_to(self, x: int):
+        if self._drag is None:
+            return
+        col, x0, before = self._drag
+        width = max(theme.px(self, self.MIN_COL), min(theme.px(self, self.MAX_COL), before + x - x0))
+        if width == self.widths[col]:
+            return
+        self.widths[col] = width
+        stops = self._stops()
+        # the rows in view now, the others when the button is released
+        first, last = (int(self.text.index(f"@0,{y}").split(".")[0]) for y in (0, self.text.winfo_height()))
+        self._refit(col, first, last)
+        self.text.configure(tabs=stops)
+        self.head.configure(tabs=stops + [self.HEAD_END])
+        self.set_header(*self._sorted)
+
+    def _resize_end(self):
+        if self._drag is None:
+            return
+        (col, _x, before), self._drag = self._drag, None
+        if self.widths[col] == before:
+            return
+        self._refit(col, 1, len(self._items))
+        if self.on_resize:
+            self.on_resize(self.COLUMNS[col][0], round(self.widths[col] / (theme.scaling(self) or 1.0)))
+
+    def _refit(self, col: int, first: int, last: int):
+        """Cells of a column cut again at its width; colors and selection of the rows stay."""
+        for line in range(max(1, first), min(last, len(self._items)) + 1):
+            cells = self.text.get(f"{line}.0", f"{line}.end").split("\t", col + 1)
+            new = self._fit(self._full[line - 1][col], self.widths[col])
+            if new != cells[col]:
+                at = sum(len(c) + 1 for c in cells[:col])
+                tags = self.text.tag_names(f"{line}.{at}")
+                self.text.delete(f"{line}.{at}", f"{line}.{at + len(cells[col])}")
+                self.text.insert(f"{line}.{at}", new, tags)
+
+    def _fit(self, value: str, width: int, font=None) -> str:
+        font = font or self.font
+        if not width or font.measure(value) <= width - theme.px(self, 12):
             return value
-        while value and self.font.measure(value + "…") > width - theme.px(self, 12):
+        while value and font.measure(value + "…") > width - theme.px(self, 12):
             value = value[:-1]
         return value + "…"
 
@@ -1686,7 +1796,7 @@ class ResultsList(tk.Frame):
     def selection(self):
         return (self._sel,) if self._sel else ()
 
-    def selection_set(self, iid):
+    def selection_set(self, iid, notify: bool = True):
         if iid not in self._items:
             return
         self._sel = iid
@@ -1695,7 +1805,8 @@ class ResultsList(tk.Frame):
         self.text.tag_remove("selrow", "1.0", "end")
         self.text.tag_add("selrow", f"{line}.0", f"{line}.end+1c")
         self.see(iid)
-        self.event_generate("<<TreeviewSelect>>")
+        if notify:
+            self.event_generate("<<TreeviewSelect>>")
 
     def focus(self, iid=None):
         self.text.focus_set()
@@ -1703,7 +1814,7 @@ class ResultsList(tk.Frame):
     def see(self, iid):
         if iid in self._items:
             self.text.see(f"{self._items.index(iid) + 1}.0")
-            self.after(30, self._sync_head)
+            self._sync_later()
 
     def _click(self, e):
         self.text.tag_remove("sel", "1.0", "end")
@@ -1819,40 +1930,20 @@ class SearchPage(ctk.CTkFrame):
         self.vpane = tk.PanedWindow(body, orient="vertical", sashwidth=px(6), bd=0, bg=theme.BG)
         self.vpane.pack(fill="both", expand=True)
         self.top = ctk.CTkFrame(self.vpane, fg_color="transparent")
-        self.form = form = ctk.CTkFrame(self.top, fg_color="transparent")
-        form.pack(side="left", fill="y", padx=(0, 12))
-        self.query = ctk.CTkTextbox(form, height=64, wrap="none", border_width=2,
-                                    font=ctk.CTkFont(size=14))
-        self.query.pack(fill="both", expand=True)
-        self.query.bind("<Control-Return>", lambda e=None: (self.search(), "break")[1])
-        self.query.bind("<KeyRelease>", lambda e=None: self.color_query())
-        self.query.bind("<<Paste>>", lambda e=None: self.after(10, self.color_query))
-        go = ctk.CTkFrame(form, fg_color="transparent")
-        go.pack(fill="x", pady=(6, 6))
-        ctk.CTkButton(go, text=tr("Cerca"), width=110, height=32, command=self.search).pack(side="left")
-        self.help_sign = ctk.CTkLabel(go, text="ⓘ", text_color=theme.ACCENT, font=app.h1, cursor="hand2")
-        attach_tooltip(self.help_sign, help_text)
-        side = ctk.CTkFrame(form, fg_color="transparent")
-        side.pack(anchor="w")
-        self.options = [ctk.CTkCheckBox(side, text=tr("Avanzata"), variable=self.boolean)]
+        # the search set in the page: kept here, the form that shows it is made again when it changes window
         self.important = tk.BooleanVar(value=False)
-        self.options.append(ctk.CTkCheckBox(side, text=tr("Solo documenti importanti"), variable=self.important))
         # fonti in cui cercare: testo dei documenti e tabelle dedicate dei moduli aggiuntivi
         self.sources = {"text": tk.BooleanVar(value=True), "meta": tk.BooleanVar(value=False),
                         "archive": tk.BooleanVar(value=True), "db": tk.BooleanVar(value=True)}
         self.regex = tk.BooleanVar(value=False)
-        rxrow = ctk.CTkFrame(side, fg_color="transparent")
-        self.options.append(rxrow)
-        ctk.CTkCheckBox(rxrow, text=tr("Regex"), variable=self.regex).pack(side="left")
-        ctk.CTkButton(rxrow, text=tr("Editor regex..."), width=110, height=24, font=app.fonts.small,
-                      fg_color=theme.NEUTRAL, hover_color=theme.NEUTRAL_HOVER,
-                      command=self.open_regex_editor).pack(side="left", padx=(6, 0))
         self.exact = tk.BooleanVar(value=False)
         self.in_names = tk.BooleanVar(value=False)
-        self.options.append(ctk.CTkCheckBox(side, text=tr("Cerca frase esatta"), variable=self.exact))
-        self.options.append(ctk.CTkCheckBox(side, text=tr("Cerca nel nome del file"), variable=self.in_names))
         self.any_order = tk.BooleanVar(value=False)
-        self.options.append(ctk.CTkCheckBox(side, text=tr("Frase in qualsiasi ordine"), variable=self.any_order))
+        self.fuzzy = tk.StringVar(value="No")
+        self._help_text = help_text
+        self.windows: dict[str, PaneWindow] = {}         # panes in a window of their own
+        self._split_job = None
+        self._make_form(self.top)
         # ---- filtri: periodo (data di modifica o di creazione) e dimensione del file
         flt = ctk.CTkFrame(cfp, fg_color="transparent")
         flt.pack(side="bottom", fill="x", padx=8, pady=(0, 10))
@@ -1889,57 +1980,17 @@ class SearchPage(ctk.CTkFrame):
                       command=self.clear_filters).pack(fill="x", pady=(6, 0))
         # packed after the filters: on short screens the folder list (it scrolls) gives way, not the filters
         self.cf_list.pack(fill="both", expand=True, padx=2, pady=(0, 8))
-        fz = ctk.CTkFrame(side, fg_color="transparent")
-        self.options.append(fz)
-        rows = (len(self.options) + 1) // 2
-        for i, w in enumerate(self.options):
-            w.grid(row=i % rows, column=i // rows, sticky="w", padx=(0 if i < rows else 14, 0),
-                   pady=(0 if i % rows == 0 else 4, 0))
-        ctk.CTkLabel(fz, text=tr("Fuzzy (errori):")).pack(side="left", padx=(0, 6))
-        self.fuzzy = tk.StringVar(value="No")
-        ctk.CTkSegmentedButton(fz, values=["No", "1", "2", "3", "4"], variable=self.fuzzy).pack(side="left")
-
-        bar = ctk.CTkFrame(form, fg_color="transparent")
-        bar.pack(fill="x", pady=(8, 2))
-        small_btn = {"height": 28, "width": 10, "font": app.fonts.small, "fg_color": theme.NEUTRAL,
-                     "hover_color": theme.NEUTRAL_HOVER}
-        ctk.CTkButton(bar, text=tr("Salva ricerca..."), command=self.save_search, **small_btn).pack(
-            side="left", fill="x", expand=True)
-        self.btn_saved = ctk.CTkButton(bar, text=tr("Ricerche salvate"), command=self.open_saved, **small_btn)
-        self.btn_saved.pack(side="left", fill="x", expand=True, padx=6)
-        ctk.CTkButton(bar, text=tr("Esporta risultati..."), command=self.export_results,
-                      **small_btn).pack(side="left", fill="x", expand=True)
-        # visibile solo mentre una ricerca lavora (regex in un processo separato, le altre in un thread)
-        self.btn_stop = ctk.CTkButton(go, text=tr("Ferma ricerca"), width=130, height=32, fg_color=theme.WARN_BTN,
-                                      hover_color=theme.WARN_BTN_HOVER, command=self.stop_regex)
         self._rx_proc = None
         self._job: searches.Background | None = None     # ricerca normale in corso (in un thread)
         self._rx_groups: list = []
         self._reselect = None
         self._notice_job = None
-        self.update_saved_badge()
 
         # ---- risultati: in alto a destra, per tutta l'altezza della fascia
-        results_box = tk.Frame(self.top, bg=theme.BG)
-        results_box.pack(side="left", fill="both", expand=True)
-        self.notice = ctk.CTkLabel(results_box, text="", text_color=theme.WARN, anchor="w", justify="left",
-                                   corner_radius=6)
-        theme.autowrap(self.notice, pad=16)
-        # sopra la tabella: un pulsante per ogni estensione presente nei risultati, per filtrarli
-        self.ext_bar = tk.Frame(results_box, bg=theme.BG)
-        self.ext_bar.pack(fill="x")
-        self.ext_bar.bind("<Configure>", lambda e=None: self._flow_ext(getattr(e, "width", None)))
         self._ext_off: set[str] = set()
-        self._ext_btns: dict[str, ctk.CTkButton] = {}
-        self._ext_extra: list = []
-        self._ext_width = 0
-        self.tree = ResultsList(results_box)
-        self.tree.pack(fill="both", expand=True)
-        self.tree.on_sort = self.sort_results
         self._rows: list[tuple[dict, list]] = []
         self._sort = None
-        self.tree.bind("<<TreeviewSelect>>", self.on_select)
-        self.tree.bind("<<ResultOpen>>", lambda e=None: self.preview.open_original())
+        self._make_results(self.top)
 
         # ---- sotto, a tutta larghezza: testo estratto e anteprima con importanza e note
         bottom = ctk.CTkFrame(self.vpane, fg_color="transparent")
@@ -1959,17 +2010,15 @@ class SearchPage(ctk.CTkFrame):
         self._raw_asked = None                   # page asked for
         self._raw_args = None                    # what the text pane shows, to draw it again elsewhere
         self._raw_cur = None                     # occurrence marked in it
-        self.windows: dict[str, PaneWindow] = {}         # panes in a window of their own
         self._panes_opened = False
         self.bottom = bottom
         self._make_raw(self.hpane)
         self.preview = self._make_preview(self.hpane)
-        self._dock()
-        self.vpane.add(self.top, minsize=px(200))
         self.vpane.add(bottom, minsize=px(self.MIN_BOTTOM))
+        self._dock_top()
+        self._dock()
         self.split = {"v": 0.45, "h": 0.4}      # share of the first pane; follows the sash when it is dragged
-        self._split_job = None
-        for w in (self.vpane, self.hpane, self.form):
+        for w in (self.vpane, self.hpane):
             tk.Misc.bind(w, "<Configure>", self._split_later, add="+")
         self.vpane.bind("<ButtonRelease-1>", lambda e=None: self._sash_moved("v"))
         self.hpane.bind("<ButtonRelease-1>", lambda e=None: self._sash_moved("h"))
@@ -1987,13 +2036,18 @@ class SearchPage(ctk.CTkFrame):
             return
         self._help_shown = show
         if show:
-            self.help_sign.pack_forget()
             self.help_head.pack(fill="x", pady=(0, 4), before=self.vpane)
             self.help.pack(fill="x", pady=(0, 8), after=self.help_head)
         else:
             self.help.pack_forget()
             self.help_head.pack_forget()
+        self._show_help_sign()
+
+    def _show_help_sign(self):
+        if self._help_shown is False:
             self.help_sign.pack(side="right", padx=(10, 0))
+        else:
+            self.help_sign.pack_forget()
 
     def _split_later(self, _e=None):
         if self._split_job is None:
@@ -2005,17 +2059,18 @@ class SearchPage(ctk.CTkFrame):
         h, w = self.vpane.winfo_height(), self.hpane.winfo_width()
         if h <= 1:
             return
-        need = self.form.winfo_reqheight()
+        need = theme.px(self, 200) if "form" in self.windows else self.form.winfo_reqheight()
         n = len(self.hpane.panes())
         # no pane left below: only the path, importance and notes; the results take the rest
         low = (theme.px(self, self.MIN_BOTTOM) if n
                else self.lbl.winfo_reqheight() + self.away.winfo_reqheight() + self.notes.winfo_reqheight()
                + theme.px(self, 8))
-        self.vpane.paneconfigure(self.top, minsize=need)
         self.vpane.paneconfigure(self.bottom, minsize=low)
-        y = max(need, min(int(h * self.split["v"]) if n else h, h - low - theme.px(self, 6)))
-        if abs(self.vpane.sash_coord(0)[1] - y) > 2:
-            self.vpane.sash_place(0, 1, y)
+        if len(self.vpane.panes()) == 2:        # one: search form and results are both in their own window
+            self.vpane.paneconfigure(self.top, minsize=need)
+            y = max(need, min(int(h * self.split["v"]) if n else h, h - low - theme.px(self, 6)))
+            if abs(self.vpane.sash_coord(0)[1] - y) > 2:
+                self.vpane.sash_place(0, 1, y)
         if n < 2 or w <= 1:
             return
         x = max(theme.px(self, 120), min(int(w * self.split["h"]), w - theme.px(self, 400)))
@@ -2025,11 +2080,88 @@ class SearchPage(ctk.CTkFrame):
     def _sash_moved(self, which: str):
         pane, i, size = ((self.vpane, 1, self.vpane.winfo_height()) if which == "v"
                          else (self.hpane, 0, self.hpane.winfo_width()))
-        if size > 1 and (which == "v" and self.hpane.panes() or which == "h" and len(self.hpane.panes()) == 2):
+        if size > 1 and (which == "v" and self.hpane.panes() and len(self.vpane.panes()) == 2 or which == "h" and len(self.hpane.panes()) == 2):
             self.split[which] = min(0.9, max(0.05, pane.sash_coord(0)[i] / size))
 
-    # ------------------------------------- text and preview in windows of their own
-    PANES = (("raw", "Testo estratto"), ("preview", "Anteprima"))
+    # ------------------------------------- panes in windows of their own
+    PANES = (("raw", "Testo estratto"), ("preview", "Anteprima"), ("form", "Ricerca"), ("results", "Risultati"))
+
+    def _make_form(self, master, detached: bool = False):
+        """Search form. What is set in it lives in the variables of the page, except the text of the search."""
+        app = self.app
+        self.form = form = ctk.CTkFrame(master, fg_color="transparent")
+        self.query = ctk.CTkTextbox(form, height=64, wrap="none", border_width=2,
+                                    font=ctk.CTkFont(size=14))
+        self.query.pack(fill="both", expand=True)
+        self.query.bind("<Control-Return>", lambda e=None: (self.search(), "break")[1])
+        self.query.bind("<KeyRelease>", lambda e=None: self.color_query())
+        self.query.bind("<<Paste>>", lambda e=None: self.after(10, self.color_query))
+        go = ctk.CTkFrame(form, fg_color="transparent")
+        go.pack(fill="x", pady=(6, 6))
+        ctk.CTkButton(go, text=tr("Cerca"), width=110, height=32, command=self.search).pack(side="left")
+        detach_button(go, lambda: self.toggle_pane("form"), detached).pack(side="right", padx=(6, 0))
+        self.help_sign = ctk.CTkLabel(go, text="ⓘ", text_color=theme.ACCENT, font=app.h1, cursor="hand2")
+        attach_tooltip(self.help_sign, self._help_text)
+        # visibile solo mentre una ricerca lavora (regex in un processo separato, le altre in un thread)
+        self.btn_stop = ctk.CTkButton(go, text=tr("Ferma ricerca"), width=130, height=32, fg_color=theme.WARN_BTN,
+                                      hover_color=theme.WARN_BTN_HOVER, command=self.stop_regex)
+        side = ctk.CTkFrame(form, fg_color="transparent")
+        side.pack(anchor="w")
+        rxrow = ctk.CTkFrame(side, fg_color="transparent")
+        ctk.CTkCheckBox(rxrow, text=tr("Regex"), variable=self.regex).pack(side="left")
+        ctk.CTkButton(rxrow, text=tr("Editor regex..."), width=110, height=24, font=app.fonts.small,
+                      fg_color=theme.NEUTRAL, hover_color=theme.NEUTRAL_HOVER,
+                      command=self.open_regex_editor).pack(side="left", padx=(6, 0))
+        fz = ctk.CTkFrame(side, fg_color="transparent")
+        ctk.CTkLabel(fz, text=tr("Fuzzy (errori):")).pack(side="left", padx=(0, 6))
+        ctk.CTkSegmentedButton(fz, values=["No", "1", "2", "3", "4"], variable=self.fuzzy).pack(side="left")
+        self.options = [ctk.CTkCheckBox(side, text=tr("Avanzata"), variable=self.boolean),
+                        ctk.CTkCheckBox(side, text=tr("Solo documenti importanti"), variable=self.important),
+                        rxrow,
+                        ctk.CTkCheckBox(side, text=tr("Cerca frase esatta"), variable=self.exact),
+                        ctk.CTkCheckBox(side, text=tr("Cerca nel nome del file"), variable=self.in_names),
+                        ctk.CTkCheckBox(side, text=tr("Frase in qualsiasi ordine"), variable=self.any_order),
+                        fz]
+        rows = (len(self.options) + 1) // 2
+        for i, w in enumerate(self.options):
+            w.grid(row=i % rows, column=i // rows, sticky="w", padx=(0 if i < rows else 14, 0),
+                   pady=(0 if i % rows == 0 else 4, 0))
+        bar = ctk.CTkFrame(form, fg_color="transparent")
+        bar.pack(fill="x", pady=(8, 2))
+        small_btn = {"height": 28, "width": 10, "font": app.fonts.small, "fg_color": theme.NEUTRAL,
+                     "hover_color": theme.NEUTRAL_HOVER}
+        ctk.CTkButton(bar, text=tr("Salva ricerca..."), command=self.save_search, **small_btn).pack(
+            side="left", fill="x", expand=True)
+        self.btn_saved = ctk.CTkButton(bar, text=tr("Ricerche salvate"), command=self.open_saved, **small_btn)
+        self.btn_saved.pack(side="left", fill="x", expand=True, padx=6)
+        ctk.CTkButton(bar, text=tr("Esporta risultati..."), command=self.export_results,
+                      **small_btn).pack(side="left", fill="x", expand=True)
+        self.update_saved_badge()
+        tk.Misc.bind(form, "<Configure>", self._split_later, add="+")
+
+    def _make_results(self, master, detached: bool = False):
+        """Results table, with the notice and the buttons of the extensions above it."""
+        self.results_box = tk.Frame(master, bg=theme.BG)
+        self.notice = ctk.CTkLabel(self.results_box, text="", text_color=theme.WARN, anchor="w", justify="left",
+                                   corner_radius=6)
+        theme.autowrap(self.notice, pad=16)
+        # sopra la tabella: un pulsante per ogni estensione presente nei risultati, per filtrarli
+        self.ext_row = tk.Frame(self.results_box, bg=theme.BG)
+        self.ext_row.pack(fill="x")
+        detach_button(self.ext_row, lambda: self.toggle_pane("results"), detached).pack(side="right", anchor="n",
+                                                                                       padx=(6, 0))
+        self.ext_bar = tk.Frame(self.ext_row, bg=theme.BG)
+        self.ext_bar.pack(side="left", fill="x", expand=True, anchor="n")
+        self.ext_bar.bind("<Configure>", lambda e=None: self._flow_ext(getattr(e, "width", None)))
+        self._ext_btns: dict[str, ctk.CTkButton] = {}
+        self._ext_extra: list = []
+        self._ext_width = 0
+        self.tree = ResultsList(self.results_box, self.app.cfg.result_columns)
+        self.tree.on_resize = self._column_resized
+        self.tree.pack(fill="both", expand=True)
+        self.tree.on_sort = self.sort_results
+        self.tree.bind("<<TreeviewSelect>>", self.on_select)
+        self.tree.bind("<<ResultOpen>>", lambda e=None: self.preview.open_original())
 
     def _make_raw(self, master, detached: bool = False):
         self.raw_box = ctk.CTkFrame(master, fg_color="transparent")
@@ -2048,7 +2180,24 @@ class SearchPage(ctk.CTkFrame):
         return p
 
     def _pane(self, which: str):
-        return self.raw_box if which == "raw" else self.preview
+        return {"raw": self.raw_box, "preview": self.preview, "form": self.form, "results": self.results_box}[which]
+
+    def _dock_top(self):
+        """Puts the attached ones of search form (left) and results in the top band; no band when both are away."""
+        for which in ("form", "results"):
+            if which not in self.windows:
+                self._pane(which).pack_forget()
+        if "form" not in self.windows:
+            alone = "results" in self.windows
+            self.form.pack(side="left", fill="both" if alone else "y", expand=alone, padx=(0, 0 if alone else 12))
+        if "results" not in self.windows:
+            self.results_box.pack(side="left", fill="both", expand=True)
+        shown = str(self.top) in map(str, self.vpane.panes())
+        if {"form", "results"} <= set(self.windows):
+            if shown:
+                self.vpane.forget(self.top)
+        elif not shown:
+            self.vpane.add(self.top, before=self.bottom, minsize=theme.px(self, 200))
 
     def _dock(self):
         """Puts the attached panes in the bottom block (text on the left, preview on the right)."""
@@ -2057,15 +2206,35 @@ class SearchPage(ctk.CTkFrame):
         for which, minsize in (("raw", 120), ("preview", 400)):
             if which not in self.windows:
                 self.hpane.add(self._pane(which), minsize=theme.px(self, minsize), stretch="always")
+        self._show_away()
+
+    def _show_away(self):
+        """A button for each pane in its own window, to put it back."""
         for b in self.away.winfo_children():
             b.destroy()
         self.away.pack_forget()
-        for which, title in self.PANES:
-            if which in self.windows:
-                ctk.CTkButton(self.away, text=f"⧉  {tr('Riaggancia')}: {tr(title)}", height=26,
-                              command=lambda w=which: self.after(1, self.attach, w)).pack(side="right", padx=(6, 0))
+        row = None
+        for i, (which, title) in enumerate((w, t) for w, t in self.PANES if w in self.windows):
+            if i % 2 == 0:                      # two on each line: four would not fit in a small window
+                row = ctk.CTkFrame(self.away, fg_color="transparent")
+                row.pack(fill="x", pady=(2 if i else 0, 0))
+            ctk.CTkButton(row, text=f"⧉  {tr('Riaggancia')}: {tr(title)}", height=26,
+                          command=lambda w=which: self.after(1, self.attach, w)).pack(side="right", padx=(6, 0))
         if self.windows:
             self.away.pack(fill="x", pady=(2, 2), after=self.lbl)
+
+    def _focus(self):
+        """Widget with the focus, or None."""
+        try:
+            return self.focus_get()
+        except (KeyError, tk.TclError):         # in a menu that tkinter does not know
+            return None
+
+    def focus_pane(self, which: str):
+        """Keyboard to a detached pane: ready to write in the search form, or to move in the results."""
+        widget = {"form": self.query._textbox, "results": self.tree.text}.get(which, self.windows.get(which))
+        if widget is not None:
+            widget.focus_force()
 
     def toggle_pane(self, which: str):
         self.attach(which) if which in self.windows else self.detach(which)
@@ -2074,7 +2243,7 @@ class SearchPage(ctk.CTkFrame):
         if which in self.windows:
             return
         state = self.app.cfg.search_panes.get(which) or {}
-        win = self.windows[which] = PaneWindow(self, which, tr(dict(self.PANES)[which]), state)
+        win = self.windows[which] = PaneWindow(self, which, tr(dict(self.PANES)[which]), state, focus=save)
         self._move(which, win.body, True)
         if save:
             self.remember_panes(now=True)
@@ -2085,7 +2254,7 @@ class SearchPage(ctk.CTkFrame):
             return
         self.app.cfg.search_panes[which] = {**win.place(), "open": False}
         del self.windows[which]
-        self._move(which, self.hpane, False)
+        self._move(which, self.hpane if which in ("raw", "preview") else self.top, False)
         win.destroy()
         self.app.save_config()
 
@@ -2095,25 +2264,76 @@ class SearchPage(ctk.CTkFrame):
 
     def _move(self, which: str, master, detached: bool):
         """Tk cannot move a widget to another window: the pane is made again there with the same content."""
+        old = self._pane(which)
         if which == "raw":
-            old, at, cur = self.raw_box, self.raw.yview()[0], self._raw_cur
+            at, cur = self.raw.yview()[0], self._raw_cur
             self._make_raw(master, detached)
             if self._raw_args:
                 self.show_raw(*self._raw_args)
                 self.raw.yview_moveto(at)
             if cur:
                 self._mark_raw(cur[1])
-            new = self.raw_box
+        elif which == "form":
+            self._remake_form(master, detached)
+        elif which == "results":
+            self._remake_results(master, detached)
         else:
-            old = self.preview
             old.notes.save_note()
-            new = self.preview = self._make_preview(master, detached)
-            new.adopt(old, self.current)
+            self.preview = self._make_preview(master, detached)
+            self.preview.adopt(old, self.current)
         old.destroy()
         if detached:
-            new.pack(fill="both", expand=True)
-        self._dock()
+            self._pane(which).pack(fill="both", expand=True)
+        if which in ("raw", "preview"):
+            self._dock()
+        else:
+            self._dock_top()
+            self._show_away()
+        if which == "form" and detached:
+            self.windows[which].leave_room(self.form)
         self._split_later()
+
+    def _remake_form(self, master, detached: bool):
+        """The form again in another window: same text, cursor and scroll, "Stop" still there if it was."""
+        old, stop = self.query._textbox, self.btn_stop.winfo_manager()
+        text, cursor, x, y = old.get("1.0", "end-1c"), old.index("insert"), old.xview()[0], old.yview()[0]
+        typing = self._focus() is old
+        self._make_form(master, detached)
+        new = self.query._textbox
+        new.insert("1.0", text)
+        self.color_query()
+        new.mark_set("insert", cursor)
+        new.xview_moveto(x)
+        new.yview_moveto(y)
+        self._show_help_sign()
+        if stop:
+            self.btn_stop.pack(side="left", padx=(8, 0))
+        if typing:
+            new.focus_set()
+
+    def _remake_results(self, master, detached: bool):
+        """The table again in another window: same rows, filter, order, selected result and scroll. Nothing is
+        searched or loaded again."""
+        old, notice = self.tree, self.notice
+        kids, chosen = old.get_children(), old.selection()
+        row = kids.index(chosen[0]) if chosen else None
+        x, y, focused = old.text.xview()[0], old.text.yview()[0], self._focus() is old.text
+        self._make_results(master, detached)
+        self.notice.configure(**{k: notice.cget(k) for k in ("text", "fg_color", "text_color")})
+        if notice.winfo_manager():
+            self.notice.pack(fill="x", pady=(0, 4), before=self.ext_row)
+        self._build_ext_bar()
+        self.results.clear()
+        for r, groups in self._visible_rows():
+            self._insert_row(r, groups)
+        self.tree.set_header(*(self._sort or (None, False)))
+        kids = self.tree.get_children()
+        if row is not None and row < len(kids):
+            self.tree.selection_set(kids[row], notify=False)
+        self.tree.text.xview_moveto(x)
+        self.tree.text.yview_moveto(y)
+        if focused:
+            self.tree.focus()
 
     def remember_panes(self, now: bool = False):
         """Which panes are detached and where their windows are, in config.json."""
@@ -2466,7 +2686,7 @@ class SearchPage(ctk.CTkFrame):
                 pass
             self._notice_job = None
         if text:
-            self.notice.pack(fill="x", pady=(0, 4), before=self.ext_bar)
+            self.notice.pack(fill="x", pady=(0, 4), before=self.ext_row)
         else:
             self.notice.pack_forget()      # no empty line above the results
         if not alert or not text:
@@ -2606,6 +2826,10 @@ class SearchPage(ctk.CTkFrame):
         elif kids and select_first:
             self.tree.selection_set(kids[0])
             self.tree.focus(kids[0])
+
+    def _column_resized(self, name: str, width: int):
+        self.app.cfg.result_columns[name] = width
+        self.app.save_config()
 
     def sort_results(self, col: int):
         """Clic sull'intestazione: A-Z, di nuovo Z-A (la colonna Estratto non si ordina)."""
@@ -2853,9 +3077,16 @@ class SearchPage(ctk.CTkFrame):
             if front and ctypes.windll.user32.GetWindowThreadProcessId(front, ctypes.byref(pid)) \
                     and pid.value != os.getpid():
                 return                      # the user is in another program: nothing jumps in front of it
-        for win in self.windows.values():
+        # text and preview first: where windows overlap, they do not cover the results or the form in use
+        order = [w for w in ("raw", "preview", "form", "results") if w in self.windows]
+        used = self._focus()
+        used = used.winfo_toplevel() if used is not None else None
+        order.sort(key=lambda w: self.windows[w] is used)
+        for which in order:
+            win = self.windows[which]
             if win.winfo_exists() and win.state() == "iconic":
-                win.show_again()
+                if which != "form":             # minimized on purpose: it has nothing new to show
+                    win.show_again()
             elif win.winfo_exists() and win.state() != "withdrawn":
                 win.lift()
 
@@ -4553,6 +4784,13 @@ class App(ctk.CTk):
         self.focus_force()
         self.attributes("-topmost", True)
         self.after(300, lambda: self.attributes("-topmost", False))
+        self.after(350, self._lift_panes)
+
+    def _lift_panes(self):
+        """The detached panes in front of the main window, which has just been shown."""
+        for w in self._detached():
+            if w.state() in ("normal", "zoomed"):
+                w.lift()
 
     def _tick(self):
         """Ogni secondo: monitor, stato nell'intestazione, suggerimento dell'icona."""

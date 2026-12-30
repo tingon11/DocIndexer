@@ -188,9 +188,11 @@ class AppConfig:
     ui_zoom: int = 100
     # interface size in % of each monitor, set with Ctrl +/- on it: {key of the monitor (see dpi.py): %}
     screen_zoom: dict = field(default_factory=dict)
-    # search page: panes ("raw" text, "preview") moved to a window of their own, and where that window is:
+    # search page: panes ("raw" text, "preview", "form", "results") moved to a window of their own, and where that window is:
     # {"raw": {"open": true, "w", "h": logical size, "x", "y": desktop pixels, "zoomed": false}}
     search_panes: dict = field(default_factory=dict)
+    # columns of the search results resized with the mouse: {"Nome": logical width}; the others keep their own
+    result_columns: dict = field(default_factory=dict)
     # lingua dell'interfaccia: it en fr de es el sq pl
     language: str = "it"
     # termini d'uso accettati alla prima apertura (terms.TERMS_VERSION; vuoto = mai) e quando

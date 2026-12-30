@@ -190,7 +190,7 @@ The **Resources used by DocIndexer** panel shows the CPU and RAM used by the pro
 | **⑨** | **Extracted text** | The text of the page found, with the words highlighted. |
 | **⑩** | **Preview** | The real page, the framed matches, **Open original**. |
 | **⑪** | **Importance and note** | The colour and the note of the selected document. |
-| **⑫** | **⧉** | Detaches the pane into its own window (the extracted text has one too). |
+| **⑫** | **⧉** | Detaches the pane into its own window (the extracted text has one too, and so do the results and the search form, next to **Search**). |
 
 **What to type.** In the large box, type one search per line; each line has its own colour, which you find again in the results and in the preview, and the lines are alternatives (one of them is enough). In a line all the words must appear, also as the start of a word; capitals and accents do not matter; a phrase "in quotes" is searched as it is. Press **Search** or Ctrl+Enter.
 
@@ -208,7 +208,7 @@ The **Resources used by DocIndexer** panel shows the CPU and RAM used by the pro
 - **Search in data**: document text, metadata (ExifTool), files inside archives, database contents.
 - **Filters**: period (**Modified** or **Created**, dates as yyyy-mm-dd, also just yyyy or yyyy-mm), size in MB, **document language** (recognised automatically for each file). **Clear filters** removes them all.
 
-**The results.** Above the table there is a button for each file type found (.pdf, .docx...) with the number of results: a click hides or shows that type, **All** and **None** change them all. The columns are importance, name, type, folder, page, relevance, creation and modification dates and an excerpt with the coloured words; clicking a header sorts the column, another click reverses the order. If the columns do not all fit, the bar at the bottom scrolls rows and headers together.
+**The results.** Above the table there is a button for each file type found (.pdf, .docx...) with the number of results: a click hides or shows that type, **All** and **None** change them all. The columns are importance, name, type, folder, page, relevance, creation and modification dates and an excerpt with the coloured words; clicking a header sorts the column, another click reverses the order. Drag the right border of a header to widen or narrow the column: DocIndexer remembers the width. If the columns do not all fit, the bar at the bottom scrolls rows and headers together.
 
 **The extracted text**, at the bottom left, is the text of the page found, with the words highlighted; it follows the match shown in the preview.
 
@@ -216,7 +216,7 @@ The **Resources used by DocIndexer** panel shows the CPU and RAM used by the pro
 
 **Importance and note.** The row at the bottom of the page gives the selected document a colour and a note (see [chapter 9](#9-importance-and-notes)).
 
-**Space and windows.** Drag the dividers to give more room to the results, the text or the preview. The ⧉ button of the extracted text or of the preview detaches that pane into its own window, handy on a second monitor, which keeps following the selected result; to put it back, press ⧉ again or close the window. DocIndexer remembers the detached panes and their position. On small screens the explanation at the top is shown when you move the mouse over **ⓘ**, next to **Search**.
+**Space and windows.** Drag the dividers to give more room to the results, the text or the preview. The ⧉ button detaches a pane into its own window, handy on a second monitor: the search form, the results, the extracted text and the preview each have one. Detached panes keep working together; to put it back, press ⧉ again or close the window. DocIndexer remembers the detached panes and their position. On small screens the explanation at the top is shown when you move the mouse over **ⓘ**, next to **Search**.
 
 **Opening the folder of a result.** A click on the **Folder** cell of a result opens the folder in File Explorer with the file already selected. The same works in the **Documents** and **Important** tabs.
 

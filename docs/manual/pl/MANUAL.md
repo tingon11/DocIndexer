@@ -190,7 +190,7 @@ Panel **Zasoby używane przez DocIndexer** pokazuje CPU i RAM używane przez pro
 | **⑨** | **Wyodrębniony tekst** | Tekst znalezionej strony z wyróżnionymi słowami. |
 | **⑩** | **Podgląd** | Rzeczywista strona, obramowane trafienia, **Otwórz oryginał**. |
 | **⑪** | **Ważność i notatka** | Kolor i notatka wybranego dokumentu. |
-| **⑫** | **⧉** | Odłącza panel do osobnego okna (jest też przy wyodrębnionym tekście). |
+| **⑫** | **⧉** | Odłącza panel do osobnego okna (jest też przy wyodrębnionym tekście, obok przycisku **Szukaj** i nad wynikami). |
 
 **Co wpisać.** W dużym polu wpisz jedno wyszukiwanie na wiersz; każdy wiersz ma swój kolor, który odnajdziesz w wynikach i w podglądzie, a wiersze są alternatywami (wystarczy jeden z nich). W wierszu muszą wystąpić wszystkie słowa, także jako początek słowa; wielkość liter i znaki diakrytyczne nie mają znaczenia; fraza „w cudzysłowie” jest wyszukiwana dokładnie tak, jak ją wpisano. Naciśnij **Szukaj** lub Ctrl+Enter.
 
@@ -208,7 +208,7 @@ Panel **Zasoby używane przez DocIndexer** pokazuje CPU i RAM używane przez pro
 - **Szukaj w danych**: tekst dokumentów, metadane (ExifTool), pliki w archiwach, zawartość baz danych.
 - **Filtry**: okres (**Zmodyfikowano** lub **Utworzono**, daty w formacie rrrr-mm-dd, także samo rrrr lub rrrr-mm), rozmiar w MB, **język dokumentu** (rozpoznawany automatycznie dla każdego pliku). **Wyczyść filtry** usuwa wszystkie.
 
-**Wyniki.** Nad tabelą znajduje się przycisk dla każdego znalezionego typu pliku (.pdf, .docx...) z liczbą wyników: kliknięcie ukrywa lub pokazuje dany typ, **Wszystkie** i **Żadne** zmieniają wszystkie naraz. Kolumny to ważność, nazwa, typ, folder, strona, trafność, daty utworzenia i modyfikacji oraz fragment z kolorowymi słowami; kliknięcie nagłówka sortuje kolumnę, kolejne kliknięcie odwraca kolejność. Jeśli nie wszystkie kolumny się mieszczą, pasek na dole przewija razem wiersze i nagłówki.
+**Wyniki.** Nad tabelą znajduje się przycisk dla każdego znalezionego typu pliku (.pdf, .docx...) z liczbą wyników: kliknięcie ukrywa lub pokazuje dany typ, **Wszystkie** i **Żadne** zmieniają wszystkie naraz. Kolumny to ważność, nazwa, typ, folder, strona, trafność, daty utworzenia i modyfikacji oraz fragment z kolorowymi słowami; kliknięcie nagłówka sortuje kolumnę, kolejne kliknięcie odwraca kolejność. Przeciągnij prawą krawędź nagłówka, aby poszerzyć lub zwęzić kolumnę: DocIndexer pamięta szerokość. Jeśli nie wszystkie kolumny się mieszczą, pasek na dole przewija razem wiersze i nagłówki.
 
 **Wyodrębniony tekst** na dole po lewej to tekst znalezionej strony z wyróżnionymi słowami; podąża za trafieniem pokazanym w podglądzie.
 
@@ -216,7 +216,7 @@ Panel **Zasoby używane przez DocIndexer** pokazuje CPU i RAM używane przez pro
 
 **Ważność i notatka.** Wiersz na dole strony nadaje wybranemu dokumentowi kolor i notatkę (zob. [rozdział 9](#9-ważność-i-notatki)).
 
-**Miejsce i okna.** Przeciągnij linie podziału, aby dać więcej miejsca wynikom, tekstowi lub podglądowi. Przycisk ⧉ przy wyodrębnionym tekście lub podglądzie odłącza ten panel do osobnego okna, wygodnego na drugim monitorze, które nadal podąża za wybranym wynikiem; aby przywrócić panel, naciśnij ponownie ⧉ lub zamknij okno. DocIndexer pamięta odłączone panele i ich położenie. Na małych ekranach objaśnienie z góry strony pojawia się po najechaniu myszą na **ⓘ** obok przycisku **Szukaj**.
+**Miejsce i okna.** Przeciągnij linie podziału, aby dać więcej miejsca wynikom, tekstowi lub podglądowi. Przycisk ⧉ odłącza panel do osobnego okna, wygodnego na drugim monitorze: mają go wyszukiwanie, wyniki, wyodrębniony tekst i podgląd. Odłączone panele nadal działają razem; aby przywrócić panel, naciśnij ponownie ⧉ lub zamknij okno. DocIndexer pamięta odłączone panele i ich położenie. Na małych ekranach objaśnienie z góry strony pojawia się po najechaniu myszą na **ⓘ** obok przycisku **Szukaj**.
 
 **Otwieranie folderu wyniku.** Kliknięcie komórki **Folder** wyniku otwiera folder w Eksploratorze plików z już zaznaczonym plikiem. Tak samo działa to na kartach **Dokumenty** i **Ważne**.
 

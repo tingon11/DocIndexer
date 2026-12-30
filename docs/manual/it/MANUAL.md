@@ -190,7 +190,7 @@ Il riquadro **Risorse usate da DocIndexer** mostra CPU e RAM usate dal programma
 | **⑨** | **Testo estratto** | Il testo della pagina trovata, con le parole evidenziate. |
 | **⑩** | **Anteprima** | La pagina vera, le occorrenze riquadrate, **Apri originale**. |
 | **⑪** | **Importanza e nota** | Il colore e la nota del documento scelto. |
-| **⑫** | **⧉** | Stacca il riquadro in una finestra sua (c'è anche nel testo estratto). |
+| **⑫** | **⧉** | Stacca il riquadro in una finestra sua (c'è anche nel testo estratto, accanto a **Cerca** e sopra i risultati). |
 
 **Cosa scrivere.** Nel riquadro grande scrivi una ricerca per riga; ogni riga ha il suo colore, che ritrovi nei risultati e nell'anteprima, e le righe valgono in alternativa (basta che ne compaia una). In una riga devono comparire tutte le parole, anche come inizio di parola; le maiuscole e gli accenti non contano; una frase "tra virgolette" va cercata così com'è. Premi **Cerca** o Ctrl+Invio.
 
@@ -208,7 +208,7 @@ Il riquadro **Risorse usate da DocIndexer** mostra CPU e RAM usate dal programma
 - **Cerca nei dati**: testo dei documenti, metadati (ExifTool), file dentro gli archivi, contenuto dei database.
 - **Filtri**: periodo (**Modificato** o **Creato**, date nel formato aaaa-mm-gg, anche solo aaaa o aaaa-mm), dimensione in MB, **lingua del documento** (riconosciuta da sola per ogni file). **Azzera filtri** li toglie tutti.
 
-**I risultati.** Sopra la tabella c'è un pulsante per ogni tipo di file trovato (.pdf, .docx...) con il numero di risultati: un clic nasconde o mostra quel tipo, **Tutte** e **Nessuna** li cambiano tutti. Le colonne sono importanza, nome, tipo, cartella, pagina, rilevanza, date di creazione e di modifica ed estratto con le parole colorate; un clic sull'intestazione ordina la colonna, un altro clic inverte l'ordine. Se le colonne non ci stanno tutte, la barra in basso scorre insieme righe e intestazioni.
+**I risultati.** Sopra la tabella c'è un pulsante per ogni tipo di file trovato (.pdf, .docx...) con il numero di risultati: un clic nasconde o mostra quel tipo, **Tutte** e **Nessuna** li cambiano tutti. Le colonne sono importanza, nome, tipo, cartella, pagina, rilevanza, date di creazione e di modifica ed estratto con le parole colorate; un clic sull'intestazione ordina la colonna, un altro clic inverte l'ordine. Trascina il bordo destro di un'intestazione per allargare o stringere la colonna: DocIndexer ricorda la larghezza. Se le colonne non ci stanno tutte, la barra in basso scorre insieme righe e intestazioni.
 
 **Il testo estratto**, in basso a sinistra, è il testo della pagina trovata, con le parole evidenziate; segue l'occorrenza mostrata nell'anteprima.
 
@@ -216,7 +216,7 @@ Il riquadro **Risorse usate da DocIndexer** mostra CPU e RAM usate dal programma
 
 **Importanza e nota.** La riga in fondo alla pagina assegna al documento scelto un colore e una nota (vedi [capitolo 9](#9-importanza-e-note)).
 
-**Spazi e finestre.** Trascina i divisori per dare più spazio ai risultati, al testo o all'anteprima. Il pulsante ⧉ del testo estratto o dell'anteprima stacca quel riquadro in una finestra sua, comoda su un secondo monitor, che continua a seguire il risultato scelto; per rimetterlo a posto premi di nuovo ⧉ o chiudi la finestra. DocIndexer ricorda i riquadri staccati e la loro posizione. Negli schermi piccoli la spiegazione in alto si legge passando il mouse su **ⓘ**, accanto a **Cerca**.
+**Spazi e finestre.** Trascina i divisori per dare più spazio ai risultati, al testo o all'anteprima. Il pulsante ⧉ stacca un riquadro in una finestra sua, comoda su un secondo monitor: ce l'hanno la ricerca, i risultati, il testo estratto e l'anteprima. I riquadri staccati continuano a lavorare insieme; per rimetterlo a posto premi di nuovo ⧉ o chiudi la finestra. DocIndexer ricorda i riquadri staccati e la loro posizione. Negli schermi piccoli la spiegazione in alto si legge passando il mouse su **ⓘ**, accanto a **Cerca**.
 
 **Aprire la cartella di un risultato.** Un clic sulla cella **Cartella** di un risultato apre la cartella in Esplora file con il file già selezionato. Lo stesso vale nelle schede **Documenti** e **Importanti**.
 

@@ -190,7 +190,7 @@ Le cadre **Ressources utilisées par DocIndexer** montre le CPU et la RAM utilis
 | **⑨** | **Texte extrait** | Le texte de la page trouvée, avec les mots surlignés. |
 | **⑩** | **Aperçu** | La vraie page, les occurrences encadrées, **Ouvrir l'original**. |
 | **⑪** | **Importance et note** | La couleur et la note du document choisi. |
-| **⑫** | **⧉** | Détache le volet dans sa propre fenêtre (le texte extrait en a un aussi). |
+| **⑫** | **⧉** | Détache le volet dans sa propre fenêtre (le texte extrait en a un aussi, comme les résultats et la recherche, à côté de **Chercher**). |
 
 **Quoi écrire.** Dans le grand cadre, écrivez une recherche par ligne ; chaque ligne a sa couleur, que vous retrouvez dans les résultats et dans l'aperçu, et les lignes sont des alternatives (il suffit que l'une apparaisse). Dans une ligne, tous les mots doivent apparaître, aussi comme début de mot ; les majuscules et les accents ne comptent pas ; une phrase « entre guillemets » est cherchée telle quelle. Appuyez sur **Chercher** ou Ctrl+Entrée.
 
@@ -208,7 +208,7 @@ Le cadre **Ressources utilisées par DocIndexer** montre le CPU et la RAM utilis
 - **Chercher dans les données** : texte des documents, métadonnées (ExifTool), fichiers dans les archives, contenu des bases de données.
 - **Filtres** : période (**Modifié** ou **Créé**, dates au format aaaa-mm-jj, ou seulement aaaa ou aaaa-mm), taille en Mo, **langue du document** (reconnue automatiquement pour chaque fichier). **Effacer les filtres** les retire tous.
 
-**Les résultats.** Au-dessus du tableau, il y a un bouton pour chaque type de fichier trouvé (.pdf, .docx...) avec le nombre de résultats : un clic masque ou affiche ce type, **Toutes** et **Aucune** les changent tous. Les colonnes sont l'importance, le nom, le type, le dossier, la page, la pertinence, les dates de création et de modification et un extrait avec les mots colorés ; un clic sur l'en-tête trie la colonne, un autre clic inverse l'ordre. Si toutes les colonnes ne tiennent pas, la barre du bas fait défiler ensemble les lignes et les en-têtes.
+**Les résultats.** Au-dessus du tableau, il y a un bouton pour chaque type de fichier trouvé (.pdf, .docx...) avec le nombre de résultats : un clic masque ou affiche ce type, **Toutes** et **Aucune** les changent tous. Les colonnes sont l'importance, le nom, le type, le dossier, la page, la pertinence, les dates de création et de modification et un extrait avec les mots colorés ; un clic sur l'en-tête trie la colonne, un autre clic inverse l'ordre. Faites glisser le bord droit d'un en-tête pour élargir ou rétrécir la colonne : DocIndexer se souvient de la largeur. Si toutes les colonnes ne tiennent pas, la barre du bas fait défiler ensemble les lignes et les en-têtes.
 
 **Le texte extrait**, en bas à gauche, est le texte de la page trouvée, avec les mots surlignés ; il suit l'occurrence montrée dans l'aperçu.
 
@@ -216,7 +216,7 @@ Le cadre **Ressources utilisées par DocIndexer** montre le CPU et la RAM utilis
 
 **Importance et note.** La ligne en bas de la page donne au document choisi une couleur et une note (voir le [chapitre 9](#9-importance-et-notes)).
 
-**Espace et fenêtres.** Faites glisser les séparateurs pour donner plus de place aux résultats, au texte ou à l'aperçu. Le bouton ⧉ du texte extrait ou de l'aperçu détache ce volet dans sa propre fenêtre, pratique sur un deuxième écran, qui continue de suivre le résultat choisi ; pour le remettre en place, appuyez de nouveau sur ⧉ ou fermez la fenêtre. DocIndexer se souvient des volets détachés et de leur position. Sur les petits écrans, l'explication du haut s'affiche en passant la souris sur **ⓘ**, à côté de **Chercher**.
+**Espace et fenêtres.** Faites glisser les séparateurs pour donner plus de place aux résultats, au texte ou à l'aperçu. Le bouton ⧉ détache un volet dans sa propre fenêtre, pratique sur un deuxième écran : la recherche, les résultats, le texte extrait et l'aperçu en ont chacun un. Les volets détachés continuent de fonctionner ensemble ; pour le remettre en place, appuyez de nouveau sur ⧉ ou fermez la fenêtre. DocIndexer se souvient des volets détachés et de leur position. Sur les petits écrans, l'explication du haut s'affiche en passant la souris sur **ⓘ**, à côté de **Chercher**.
 
 **Ouvrir le dossier d'un résultat.** Un clic sur la cellule **Dossier** d'un résultat ouvre le dossier dans l'Explorateur de fichiers avec le fichier déjà sélectionné. Cela fonctionne aussi dans les onglets **Documents** et **Importants**.
 
