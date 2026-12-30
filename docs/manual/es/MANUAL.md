@@ -190,7 +190,7 @@ El recuadro **Recursos usados por DocIndexer** muestra la CPU y la RAM que usa e
 | **⑨** | **Texto extraído** | El texto de la página encontrada, con las palabras resaltadas. |
 | **⑩** | **Vista previa** | La página real, las coincidencias enmarcadas, **Abrir original**. |
 | **⑪** | **Importancia y nota** | El color y la nota del documento elegido. |
-| **⑫** | **⧉** | Separa el panel en su propia ventana (el texto extraído también lo tiene). |
+| **⑫** | **⧉** | Separa el panel en su propia ventana (también lo tienen el texto extraído, los resultados y la búsqueda, junto a **Buscar**). |
 
 **Qué escribir.** En el recuadro grande escriba una búsqueda por línea; cada línea tiene su color, que vuelve a ver en los resultados y en la vista previa, y las líneas son alternativas (basta con que aparezca una). En una línea deben aparecer todas las palabras, también como comienzo de palabra; las mayúsculas y los acentos no importan; una frase «entre comillas» se busca tal cual. Pulse **Buscar** o Ctrl+Intro.
 
@@ -208,7 +208,7 @@ El recuadro **Recursos usados por DocIndexer** muestra la CPU y la RAM que usa e
 - **Buscar en los datos**: texto de los documentos, metadatos (ExifTool), archivos dentro de comprimidos, contenido de las bases de datos.
 - **Filtros**: periodo (**Modificado** o **Creado**, fechas con el formato aaaa-mm-dd, o solo aaaa o aaaa-mm), tamaño en MB, **idioma del documento** (reconocido solo para cada archivo). **Borrar filtros** los quita todos.
 
-**Los resultados.** Encima de la tabla hay un botón por cada tipo de archivo encontrado (.pdf, .docx...) con el número de resultados: un clic oculta o muestra ese tipo, **Todas** y **Ninguna** los cambian todos. Las columnas son importancia, nombre, tipo, carpeta, página, relevancia, fechas de creación y de modificación y un extracto con las palabras coloreadas; un clic en la cabecera ordena la columna, otro clic invierte el orden. Si no caben todas las columnas, la barra inferior desplaza a la vez las filas y las cabeceras.
+**Los resultados.** Encima de la tabla hay un botón por cada tipo de archivo encontrado (.pdf, .docx...) con el número de resultados: un clic oculta o muestra ese tipo, **Todas** y **Ninguna** los cambian todos. Las columnas son importancia, nombre, tipo, carpeta, página, relevancia, fechas de creación y de modificación y un extracto con las palabras coloreadas; un clic en la cabecera ordena la columna, otro clic invierte el orden. Arrastre el borde derecho de una cabecera para ensanchar o estrechar la columna: DocIndexer recuerda el ancho. Si no caben todas las columnas, la barra inferior desplaza a la vez las filas y las cabeceras.
 
 **El texto extraído**, abajo a la izquierda, es el texto de la página encontrada, con las palabras resaltadas; sigue la coincidencia que se muestra en la vista previa.
 
@@ -216,7 +216,7 @@ El recuadro **Recursos usados por DocIndexer** muestra la CPU y la RAM que usa e
 
 **Importancia y nota.** La fila al final de la página da al documento elegido un color y una nota (véase el [capítulo 9](#9-importancia-y-notas)).
 
-**Espacio y ventanas.** Arrastre los separadores para dar más espacio a los resultados, al texto o a la vista previa. El botón ⧉ del texto extraído o de la vista previa separa ese panel en su propia ventana, cómoda en un segundo monitor, que sigue mostrando el resultado elegido; para devolverlo a su sitio, pulse de nuevo ⧉ o cierre la ventana. DocIndexer recuerda los paneles separados y su posición. En pantallas pequeñas, la explicación de arriba se lee al pasar el ratón sobre **ⓘ**, junto a **Buscar**.
+**Espacio y ventanas.** Arrastre los separadores para dar más espacio a los resultados, al texto o a la vista previa. El botón ⧉ separa un panel en su propia ventana, cómoda en un segundo monitor: lo tienen la búsqueda, los resultados, el texto extraído y la vista previa. Los paneles separados siguen funcionando juntos; para devolverlo a su sitio, pulse de nuevo ⧉ o cierre la ventana. DocIndexer recuerda los paneles separados y su posición. En pantallas pequeñas, la explicación de arriba se lee al pasar el ratón sobre **ⓘ**, junto a **Buscar**.
 
 **Abrir la carpeta de un resultado.** Un clic en la celda **Carpeta** de un resultado abre la carpeta en el Explorador de archivos con el archivo ya seleccionado. Lo mismo vale en las pestañas **Documentos** e **Importantes**.
 

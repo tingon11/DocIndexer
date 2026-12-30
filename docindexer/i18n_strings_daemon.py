@@ -285,5 +285,6 @@ STRINGS = {
 "fine riga": ("line end", "fin de ligne", "Zeilenende", "fin de línea", "τέλος γραμμής", "fund rreshti", "koniec wiersza"),
 "Stacca in una finestra": ("Detach into a window", "Détacher dans une fenêtre", "In eigenes Fenster lösen", "Separar en una ventana", "Απόσπαση σε παράθυρο", "Shkëput në një dritare", "Odłącz do osobnego okna"),
 "Riaggancia": ("Re-attach", "Rattacher", "Wieder andocken", "Volver a acoplar", "Επανασύνδεση", "Ribashko", "Przyłącz ponownie"),
+"Risultati": ("Results", "Résultats", "Ergebnisse", "Resultados", "Αποτελέσματα", "Rezultatet", "Wyniki"),
 "Anteprima": ("Preview", "Aperçu", "Vorschau", "Vista previa", "Προεπισκόπηση", "Pamja paraprake", "Podgląd"),
 }

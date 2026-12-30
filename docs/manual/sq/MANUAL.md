@@ -190,7 +190,7 @@ Kutia **Burimet e përdorura nga DocIndexer** tregon CPU-në dhe RAM-in që ka p
 | **⑨** | **Teksti i nxjerrë** | Teksti i faqes së gjetur, me fjalët e theksuara. |
 | **⑩** | **Pamja paraprake** | Faqja e vërtetë, përputhjet në kornizë, **Hap origjinalin**. |
 | **⑪** | **Rëndësia dhe shënimi** | Ngjyra dhe shënimi i dokumentit të zgjedhur. |
-| **⑫** | **⧉** | E shkëput panelin në dritaren e vet (e ka edhe teksti i nxjerrë). |
+| **⑫** | **⧉** | E shkëput panelin në dritaren e vet (e kanë edhe teksti i nxjerrë, rezultatet dhe kërkimi, pranë **Kërko**). |
 
 **Çfarë të shkruani.** Në kutinë e madhe shkruani një kërkim për rresht; çdo rresht ka ngjyrën e vet, që e gjeni përsëri në rezultate dhe në paraparje, dhe rreshtat vlejnë si alternativa (mjafton që të shfaqet njëri). Në një rresht duhet të shfaqen të gjitha fjalët, edhe si fillim fjale; shkronjat e mëdha dhe theksat nuk kanë rëndësi; një frazë "në thonjëza" kërkohet ashtu siç është. Shtypni **Kërko** ose Ctrl+Enter.
 
@@ -208,7 +208,7 @@ Kutia **Burimet e përdorura nga DocIndexer** tregon CPU-në dhe RAM-in që ka p
 - **Kërko në të dhëna**: teksti i dokumenteve, metadatat (ExifTool), skedarët brenda arkivave, përmbajtja e bazave të të dhënave.
 - **Filtrat**: periudha (**Ndryshuar** ose **Krijuar**, datat në formatin vvvv-mm-dd, ose vetëm vvvv ose vvvv-mm), madhësia në MB, **gjuha e dokumentit** (njihet vetë për çdo skedar). **Pastro filtrat** i heq të gjitha.
 
-**Rezultatet.** Mbi tabelë ka një buton për çdo lloj skedari të gjetur (.pdf, .docx...) me numrin e rezultateve: një klikim e fsheh ose e shfaq atë lloj, **Të gjitha** dhe **Asnjë** i ndryshojnë të gjitha. Kolonat janë rëndësia, emri, lloji, dosja, faqja, përshtatshmëria, datat e krijimit dhe të ndryshimit dhe një fragment me fjalët e ngjyrosura; një klikim mbi kokën e kolonës e rendit, një klikim tjetër e kthen renditjen. Nëse kolonat nuk nxihen të gjitha, shiriti poshtë i lëviz bashkë rreshtat dhe kokat e kolonave.
+**Rezultatet.** Mbi tabelë ka një buton për çdo lloj skedari të gjetur (.pdf, .docx...) me numrin e rezultateve: një klikim e fsheh ose e shfaq atë lloj, **Të gjitha** dhe **Asnjë** i ndryshojnë të gjitha. Kolonat janë rëndësia, emri, lloji, dosja, faqja, përshtatshmëria, datat e krijimit dhe të ndryshimit dhe një fragment me fjalët e ngjyrosura; një klikim mbi kokën e kolonës e rendit, një klikim tjetër e kthen renditjen. Tërhiqni skajin e djathtë të kokës së kolonës për ta zgjeruar ose ngushtuar: DocIndexer e mban mend gjerësinë. Nëse kolonat nuk nxihen të gjitha, shiriti poshtë i lëviz bashkë rreshtat dhe kokat e kolonave.
 
 **Teksti i nxjerrë**, poshtë majtas, është teksti i faqes së gjetur, me fjalët e theksuara; ai ndjek përputhjen që tregohet në paraparje.
 
@@ -216,7 +216,7 @@ Kutia **Burimet e përdorura nga DocIndexer** tregon CPU-në dhe RAM-in që ka p
 
 **Rëndësia dhe shënimi.** Rreshti në fund të faqes i jep dokumentit të zgjedhur një ngjyrë dhe një shënim (shih [kapitullin 9](#9-rëndësia-dhe-shënimet)).
 
-**Hapësira dhe dritaret.** Tërhiqni ndarësit për t'u dhënë më shumë vend rezultateve, tekstit ose paraparjes. Butoni ⧉ i tekstit të nxjerrë ose i paraparjes e shkëput atë panel në dritaren e vet, e përshtatshme për një monitor të dytë, që vazhdon të ndjekë rezultatin e zgjedhur; për ta kthyer në vend, shtypni përsëri ⧉ ose mbyllni dritaren. DocIndexer i mban mend panelet e shkëputura dhe pozicionin e tyre. Në ekranet e vogla shpjegimi lart lexohet duke kaluar miun mbi **ⓘ**, pranë **Kërko**.
+**Hapësira dhe dritaret.** Tërhiqni ndarësit për t'u dhënë më shumë vend rezultateve, tekstit ose paraparjes. Butoni ⧉ e shkëput një panel në dritaren e vet, e përshtatshme për një monitor të dytë: e kanë kërkimi, rezultatet, teksti i nxjerrë dhe paraparja. Panelet e shkëputura vazhdojnë të punojnë bashkë; për ta kthyer në vend, shtypni përsëri ⧉ ose mbyllni dritaren. DocIndexer i mban mend panelet e shkëputura dhe pozicionin e tyre. Në ekranet e vogla shpjegimi lart lexohet duke kaluar miun mbi **ⓘ**, pranë **Kërko**.
 
 **Hapja e dosjes së një rezultati.** Një klikim në qelizën **Dosja** të një rezultati hap dosjen në File Explorer me skedarin tashmë të zgjedhur. E njëjta gjë vlen në skedat **Dokumentet** dhe **Të rëndësishme**.
 

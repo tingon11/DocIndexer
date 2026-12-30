@@ -190,7 +190,7 @@ Der Bereich **Von DocIndexer genutzte Ressourcen** zeigt CPU und RAM, die das Pr
 | **⑨** | **Extrahierter Text** | Der Text der gefundenen Seite mit den hervorgehobenen Wörtern. |
 | **⑩** | **Vorschau** | Die echte Seite, umrahmte Treffer, **Original öffnen**. |
 | **⑪** | **Wichtigkeit und Notiz** | Farbe und Notiz des gewählten Dokuments. |
-| **⑫** | **⧉** | Löst den Bereich in ein eigenes Fenster (auch beim extrahierten Text). |
+| **⑫** | **⧉** | Löst den Bereich in ein eigenes Fenster (auch beim extrahierten Text, neben **Suchen** und über den Ergebnissen). |
 
 **Was Sie eingeben.** Schreiben Sie in das große Feld eine Suche pro Zeile; jede Zeile hat ihre eigene Farbe, die Sie in den Ergebnissen und in der Vorschau wiederfinden, und die Zeilen gelten als Alternativen (eine genügt). In einer Zeile müssen alle Wörter vorkommen, auch als Wortanfang; Groß- und Kleinschreibung und Akzente spielen keine Rolle; eine Phrase „in Anführungszeichen“ wird genau so gesucht. Drücken Sie **Suchen** oder Strg+Eingabe.
 
@@ -208,7 +208,7 @@ Der Bereich **Von DocIndexer genutzte Ressourcen** zeigt CPU und RAM, die das Pr
 - **In Daten suchen**: Text der Dokumente, Metadaten (ExifTool), Dateien in Archiven, Inhalt der Datenbanken.
 - **Filter**: Zeitraum (**Geändert** oder **Erstellt**, Datum im Format jjjj-mm-tt, auch nur jjjj oder jjjj-mm), Größe in MB, **Sprache des Dokuments** (für jede Datei automatisch erkannt). **Filter zurücksetzen** entfernt alle.
 
-**Die Ergebnisse.** Über der Tabelle gibt es für jeden gefundenen Dateityp (.pdf, .docx...) eine Schaltfläche mit der Zahl der Ergebnisse: Ein Klick blendet diesen Typ aus oder ein, **Alle** und **Keine** ändern alle. Die Spalten sind Wichtigkeit, Name, Typ, Ordner, Seite, Relevanz, Erstellungs- und Änderungsdatum und ein Auszug mit den farbigen Wörtern; ein Klick auf den Spaltenkopf sortiert, ein weiterer Klick kehrt die Reihenfolge um. Passen nicht alle Spalten ins Bild, verschiebt die Leiste unten Zeilen und Spaltenköpfe gemeinsam.
+**Die Ergebnisse.** Über der Tabelle gibt es für jeden gefundenen Dateityp (.pdf, .docx...) eine Schaltfläche mit der Zahl der Ergebnisse: Ein Klick blendet diesen Typ aus oder ein, **Alle** und **Keine** ändern alle. Die Spalten sind Wichtigkeit, Name, Typ, Ordner, Seite, Relevanz, Erstellungs- und Änderungsdatum und ein Auszug mit den farbigen Wörtern; ein Klick auf den Spaltenkopf sortiert, ein weiterer Klick kehrt die Reihenfolge um. Ziehen Sie den rechten Rand eines Spaltenkopfs, um die Spalte zu verbreitern oder zu verschmälern: DocIndexer merkt sich die Breite. Passen nicht alle Spalten ins Bild, verschiebt die Leiste unten Zeilen und Spaltenköpfe gemeinsam.
 
 **Der extrahierte Text** unten links ist der Text der gefundenen Seite mit den hervorgehobenen Wörtern; er folgt dem Treffer, der in der Vorschau gezeigt wird.
 
@@ -216,7 +216,7 @@ Der Bereich **Von DocIndexer genutzte Ressourcen** zeigt CPU und RAM, die das Pr
 
 **Wichtigkeit und Notiz.** Die Zeile unten auf der Seite gibt dem gewählten Dokument eine Farbe und eine Notiz (siehe [Kapitel 9](#9-wichtigkeit-und-notizen)).
 
-**Platz und Fenster.** Ziehen Sie die Trennlinien, um den Ergebnissen, dem Text oder der Vorschau mehr Platz zu geben. Die Schaltfläche ⧉ des extrahierten Textes oder der Vorschau löst diesen Bereich in ein eigenes Fenster, praktisch auf einem zweiten Bildschirm, das weiterhin dem gewählten Ergebnis folgt; um ihn zurückzusetzen, drücken Sie erneut ⧉ oder schließen Sie das Fenster. DocIndexer merkt sich die gelösten Bereiche und ihre Position. Auf kleinen Bildschirmen erscheint die Erklärung von oben, wenn Sie mit der Maus auf **ⓘ** neben **Suchen** zeigen.
+**Platz und Fenster.** Ziehen Sie die Trennlinien, um den Ergebnissen, dem Text oder der Vorschau mehr Platz zu geben. Die Schaltfläche ⧉ löst einen Bereich in ein eigenes Fenster, praktisch auf einem zweiten Bildschirm: Suche, Ergebnisse, extrahierter Text und Vorschau haben jeweils eine. Gelöste Bereiche arbeiten weiter zusammen; um ihn zurückzusetzen, drücken Sie erneut ⧉ oder schließen Sie das Fenster. DocIndexer merkt sich die gelösten Bereiche und ihre Position. Auf kleinen Bildschirmen erscheint die Erklärung von oben, wenn Sie mit der Maus auf **ⓘ** neben **Suchen** zeigen.
 
 **Den Ordner eines Treffers öffnen.** Ein Klick auf die Zelle **Ordner** eines Treffers öffnet den Ordner im Datei-Explorer, mit der Datei bereits markiert. Das gilt auch in den Registerkarten **Dokumente** und **Wichtig**.
 
